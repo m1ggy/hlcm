@@ -42,6 +42,7 @@ import { setRequireDesktopClock } from "@/lib/actions/activity";
 import { getTeamActivity } from "@/lib/activity-data";
 import { saveMonitoringSettings } from "@/lib/actions/monitoring-settings";
 import { breakResumeTime } from "@/lib/time-clock";
+import { fitToSession } from "@/lib/agent-sessions";
 
 // Activity monitoring scope v2 (docs/activity-monitoring-plan.md): per
 // workspace, add-on + switch, never linked accounts, tokens bound to their
@@ -229,6 +230,27 @@ describe("clocking and tracking from the app", () => {
     expect(row.organizationId).toBe(HOME.id);
   });
 
+  it("keeps activity from a computer whose clock runs ahead, moved back to when it happened", async () => {
+    // The computer's clock is 5 minutes fast: the interval that just ended
+    // claims to end 5 minutes from now.
+    const ahead = 5 * 60_000;
+    const end = new Date(Date.now() + ahead);
+    const res = await runAsTenant(HOME, () =>
+      intervals(
+        post(
+          { intervals: [{ clientId: "iv-fast", timeEntryId: entryId, start: new Date(end.getTime() - 20_000).toISOString(), end: end.toISOString(), apps: [{ app: "Code", title: "x", seconds: 20 }] }] },
+          token
+        )
+      )
+    );
+    expect(await res.json()).toEqual({ accepted: ["iv-fast"], rejected: [] });
+    const row = await tenantDb(HOME.id).activityInterval.findFirstOrThrow({ where: { clientId: "iv-fast" } });
+    expect(Math.abs(row.end.getTime() - Date.now())).toBeLessThan(10_000);
+    // Kept within the session (which only just started in this test).
+    const open = await tenantDb(HOME.id).timeEntry.findUniqueOrThrow({ where: { id: entryId } });
+    expect(row.start.getTime()).toBeGreaterThanOrEqual(open.clockIn.getTime());
+  });
+
   it("the no-input clock-out ends the session when input stopped, marked automatic", async () => {
     const open = await tenantDb(HOME.id).timeEntry.findUniqueOrThrow({ where: { id: entryId } });
     const at = new Date(open.clockIn.getTime() + 1);
@@ -340,5 +362,30 @@ describe("the owner's switch", () => {
     sessionUser.current = { id: otto.id, role: "OWNER" };
     const result = await runAsTenant(OFF, () => saveMonitoringSettings({ enabled: true, policy: "" }));
     expect(result).toMatchObject({ ok: false });
+  });
+});
+
+describe("fitToSession", () => {
+  const clockIn = new Date("2026-11-30T11:00:00Z");
+  const clockOut = new Date("2026-11-30T15:00:00Z");
+  const now = new Date("2026-11-30T16:00:00Z");
+  const at = (hhmm: string) => new Date(`2026-11-30T${hhmm}:00Z`);
+
+  it("leaves times inside the session alone, give or take a minute", () => {
+    expect(fitToSession({ clockIn, clockOut }, at("11:00"), at("11:30"), now)).toEqual({ start: at("11:00"), end: at("11:30") });
+    expect(fitToSession({ clockIn, clockOut }, new Date(clockIn.getTime() - 30_000), at("11:30"), now).start).toEqual(new Date(clockIn.getTime() - 30_000));
+  });
+
+  it("moves the last interval of a fast clock back to clock-out", () => {
+    expect(fitToSession({ clockIn, clockOut }, at("14:40"), at("15:10"), now)).toEqual({ start: at("14:30"), end: at("15:00") });
+  });
+
+  it("moves a slow clock's times forward, never before clock-in or past clock-out", () => {
+    expect(fitToSession({ clockIn, clockOut }, at("10:50"), at("11:20"), now)).toEqual({ start: at("11:00"), end: at("11:30") });
+    expect(fitToSession({ clockIn, clockOut: null }, at("10:50"), at("10:50"), now)).toEqual({ start: at("11:00"), end: at("11:00") });
+  });
+
+  it("refuses a clock more than 12 hours off", () => {
+    expect(() => fitToSession({ clockIn, clockOut }, at("14:00"), new Date("2026-12-01T05:00:00Z"), now)).toThrow(/Outside/);
   });
 });

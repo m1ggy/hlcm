@@ -21,15 +21,33 @@ export async function ownedAgentEntry(ctx: AgentContext, timeEntryId: string) {
   return entry;
 }
 
-/** Throws unless [start, end] sits inside the session, give or take clock skew. */
-export function assertWithinSession(entry: { clockIn: Date; clockOut: Date | null }, start: Date, end: Date) {
-  const sessionEnd = entry.clockOut ?? new Date();
-  if (start.getTime() < entry.clockIn.getTime() - CLOCK_SKEW_MS || end.getTime() > sessionEnd.getTime() + CLOCK_SKEW_MS) {
-    // The app drops what's rejected here, so leave a trace: a computer whose
-    // clock is off loses all its activity and screenshots this way.
+/** How far off a computer's clock may be and still have its uploads moved into place. */
+export const MAX_CLOCK_OFF_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * [start, end] from the app, moved into the session if the computer's clock
+ * is off. The app's times come from the computer's clock: one running ahead
+ * stamps everything in the future, one running behind before clock-in.
+ * Rejecting those lost the person's activity and screenshots over a setting
+ * they never see, so the whole span is moved by how far it overshoots (the
+ * clock's error, give or take), then kept within the session. Only nonsense
+ * (more than 12 hours off) is refused.
+ */
+export function fitToSession(entry: { clockIn: Date; clockOut: Date | null }, start: Date, end: Date, now = new Date()): { start: Date; end: Date } {
+  const clockIn = entry.clockIn.getTime();
+  const sessionEnd = (entry.clockOut ?? now).getTime();
+  let shift = 0;
+  if (end.getTime() > sessionEnd + CLOCK_SKEW_MS) shift = sessionEnd - end.getTime();
+  else if (start.getTime() < clockIn - CLOCK_SKEW_MS) shift = clockIn - start.getTime();
+  if (Math.abs(shift) > MAX_CLOCK_OFF_MS) {
     console.warn(
-      `Agent upload outside its session: ${start.toISOString()}–${end.toISOString()}, session ${entry.clockIn.toISOString()}–${entry.clockOut?.toISOString() ?? "open"}, server now ${new Date().toISOString()}`
+      `Agent upload refused, clock off by more than 12 h: ${start.toISOString()}–${end.toISOString()}, session ${entry.clockIn.toISOString()}–${entry.clockOut?.toISOString() ?? "open"}, server now ${now.toISOString()}`
     );
     throw new UserFacingError("Outside the clocked-in session");
   }
+  if (shift === 0) return { start, end };
+  const fittedStart = Math.min(Math.max(start.getTime() + shift, clockIn), sessionEnd);
+  const fittedEnd = Math.max(Math.min(end.getTime() + shift, sessionEnd), fittedStart);
+  console.warn(`Agent upload moved ${Math.round(shift / 1000)} s into its session (computer clock off)`);
+  return { start: new Date(fittedStart), end: new Date(fittedEnd) };
 }

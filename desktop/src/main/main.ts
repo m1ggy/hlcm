@@ -16,6 +16,7 @@ import { ApiClient, ApiError, NetworkError, SignedOutError, type ClockState, typ
 import { UploadQueue, type QueueItem } from "./queue";
 import { Tracker } from "./tracker";
 import { BreakReturnWatch, longBreakDue } from "./idle";
+import { serverNow, serverOffset } from "./clock";
 import { trayIcon, type IconState } from "./icon";
 import { Updater } from "./updater";
 import { CONNECT_SCHEME, connectLinkInArgs, isBreakLink, parseConnectLink, workspaceLabel, workspaceUrl } from "./workspace";
@@ -157,6 +158,8 @@ function viewState() {
     clockIn: me?.openEntry?.clockIn ?? null,
     breakStart: me?.openBreak?.breakStart ?? null,
     promptKind: breakPrompt?.kind ?? null,
+    // Renderers time things against the server's times, so they add this to Date.now().
+    serverOffsetMs: serverOffset(),
     resumeFrom: breakPrompt ? new Date(resumeTime()).toISOString() : null,
     trackedHere: !!me?.openEntry?.trackingThisDevice,
     openSource: me?.openEntry?.source ?? null,
@@ -231,8 +234,8 @@ function updateTray() {
  * (at most 30 minutes ago), otherwise when they answer.
  */
 function resumeTime() {
-  if (breakPrompt?.kind !== "back") return Date.now();
-  return Math.max(breakPrompt.at, Date.now() - MAX_RESUME_BACKDATE_MS);
+  if (breakPrompt?.kind !== "back") return serverNow();
+  return Math.max(breakPrompt.at, serverNow() - MAX_RESUME_BACKDATE_MS);
 }
 
 function dismissBreakPrompt() {
@@ -258,7 +261,7 @@ function showBreakPrompt(kind: "back" | "long" | "link", at: number) {
 function stillOnBreak() {
   breakPrompt = null;
   breakWatch.reset();
-  longBreakSnoozedUntil = Date.now() + LONG_BREAK_SNOOZE_MS;
+  longBreakSnoozedUntil = serverNow() + LONG_BREAK_SNOOZE_MS;
 }
 
 /**
@@ -273,7 +276,7 @@ function checkBreakReturn() {
     return;
   }
   if (breakPrompt) return;
-  const now = Date.now();
+  const now = serverNow();
   const idle = powerMonitor.getSystemIdleTime();
   const breakStart = Date.parse(me.openBreak.breakStart);
   const back = breakWatch.update(now, idle);
@@ -285,7 +288,7 @@ function checkBreakReturn() {
 async function breakFromLink() {
   // The break may have started on the web since the last heartbeat.
   await heartbeat();
-  if (api && me?.status === "ON_BREAK" && me.openBreak) showBreakPrompt("link", Date.now());
+  if (api && me?.status === "ON_BREAK" && me.openBreak) showBreakPrompt("link", serverNow());
   else showPanel();
 }
 
@@ -416,7 +419,7 @@ async function runClock(action: ClockAction, at?: number): Promise<{ ok: boolean
     });
     online = true;
     lastError = null;
-    if (action === "out" || action === "break-start") tracker.stop(at ?? Date.now());
+    if (action === "out" || action === "break-start") tracker.stop(at ?? serverNow());
     applyClockState(state);
     // A downloaded update waits until tracking stops.
     if (action === "out" || action === "break-start" || action === "break-end-day") updater.installIfIdle();

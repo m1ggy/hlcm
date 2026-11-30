@@ -41,11 +41,15 @@ export class UploadQueue {
     if (send) this.kick();
   }
 
+  private seq = 0;
+
   enqueue(item: QueueItem) {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.key, iv);
     const encrypted = Buffer.concat([cipher.update(JSON.stringify(item), "utf8"), cipher.final()]);
-    const file = path.join(this.dir, `${Date.now().toString().padStart(15, "0")}-${randomUUID()}.bin`);
+    // Named by time, then a counter: two items in the same millisecond still
+    // upload in the order they were made.
+    const file = path.join(this.dir, `${Date.now().toString().padStart(15, "0")}-${String(this.seq++).padStart(9, "0")}-${randomUUID()}.bin`);
     // Write-then-rename so a crash mid-write never leaves a half item.
     fs.writeFileSync(`${file}.tmp`, Buffer.concat([iv, cipher.getAuthTag(), encrypted]));
     fs.renameSync(`${file}.tmp`, file);

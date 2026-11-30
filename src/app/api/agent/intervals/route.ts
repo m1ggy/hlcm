@@ -2,7 +2,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { UserFacingError } from "@/lib/user-facing-error";
 import { agentJson, authenticateAgent } from "@/lib/agent-auth";
-import { assertWithinSession, ownedAgentEntry } from "@/lib/agent-sessions";
+import { fitToSession, ownedAgentEntry } from "@/lib/agent-sessions";
 
 const MAX_INTERVAL_SEC = 31 * 60;
 
@@ -47,13 +47,11 @@ export async function POST(request: Request) {
       }
       const row = parsed.data;
       try {
-        const start = new Date(row.start);
-        const end = new Date(row.end);
-        const lengthSec = (end.getTime() - start.getTime()) / 1000;
+        const lengthSec = (new Date(row.end).getTime() - new Date(row.start).getTime()) / 1000;
         if (lengthSec <= 0 || lengthSec > MAX_INTERVAL_SEC) throw new UserFacingError("Interval length out of range");
 
         const entry = await ownedAgentEntry(ctx, row.timeEntryId);
-        assertWithinSession(entry, start, end);
+        const { start, end } = fitToSession(entry, new Date(row.start), new Date(row.end));
 
         // Idempotent on (device, clientId): a retried upload is a no-op.
         const saved = await db.activityInterval.upsert({

@@ -2,6 +2,8 @@
 // in memory and refreshes it on a 401 (once per request). The refresh token
 // itself is persisted by the caller through `onTokens`.
 
+import { noteServerDate } from "./clock";
+
 export class NetworkError extends Error {
   constructor(cause: unknown) {
     super("Can't reach the server");
@@ -133,6 +135,7 @@ async function rawRequest<T>(
 
   let response: Response;
   try {
+    const sentAt = Date.now();
     response = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/agent${path}`, {
       method: init.method ?? "GET",
       headers,
@@ -140,6 +143,7 @@ async function rawRequest<T>(
       redirect: "error",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+    noteServerDate(response.headers.get("date"), sentAt, Date.now());
   } catch (error) {
     throw new NetworkError(error);
   }

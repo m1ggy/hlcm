@@ -1,3 +1,4 @@
+import { serverNow } from "./clock";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { powerMonitor } from "electron";
@@ -72,7 +73,7 @@ export class Tracker {
     if (this.session?.timeEntryId === session.timeEntryId) return;
     if (this.session) this.stop();
     this.session = session;
-    const now = Date.now();
+    const now = serverNow();
     this.sliceStart = Math.max(session.clockIn, now - MAX_TICK_MS);
     this.lastTickAt = this.sliceStart;
     this.ticks = [];
@@ -87,7 +88,7 @@ export class Tracker {
    * Flushes everything up to `endAt` (default now) and stops. Ticks after
    * endAt are dropped: that time is no longer part of the session.
    */
-  stop(endAt = Date.now()) {
+  stop(endAt = serverNow()) {
     if (!this.session) return;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
@@ -115,7 +116,7 @@ export class Tracker {
     if (this.ticking || !this.session) return;
     this.ticking = true;
     try {
-      const now = Date.now();
+      const now = serverNow();
       const since = this.watch.update(now, powerMonitor.getSystemIdleTime(), this.noInputLimitSec);
       if (since !== null) {
         this.events.noInput(Math.max(since, this.session.clockIn));
@@ -155,7 +156,7 @@ export class Tracker {
     const session = this.session;
     if (!session) return;
     try {
-      const takenAt = Date.now();
+      const takenAt = serverNow();
       const captures = await captureScreens();
       captures.forEach((capture, index) => {
         this.events.enqueue({

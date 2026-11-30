@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db, currentOrgId } from "@/lib/db";
 import { UserFacingError } from "@/lib/user-facing-error";
 import { agentJson, authenticateAgent } from "@/lib/agent-auth";
-import { assertWithinSession, ownedAgentEntry } from "@/lib/agent-sessions";
+import { fitToSession, ownedAgentEntry } from "@/lib/agent-sessions";
 import { deleteStoredFile, saveBufferAt } from "@/lib/storage";
 
 // multipart/form-data: `meta` (JSON below), `image` (full screenshot) and
@@ -59,9 +59,8 @@ export async function POST(request: Request) {
     });
     if (existing) return { id: existing.id };
 
-    const takenAt = new Date(input.takenAt);
     const entry = await ownedAgentEntry(ctx, input.timeEntryId);
-    assertWithinSession(entry, takenAt, takenAt);
+    const { start: takenAt } = fitToSession(entry, new Date(input.takenAt), new Date(input.takenAt));
 
     const [image, thumb] = await Promise.all([readImage(form, "image", MAX_IMAGE_BYTES), readImage(form, "thumb", MAX_THUMB_BYTES)]);
 
