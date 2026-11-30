@@ -11,7 +11,12 @@
 # The original single domain. Keeps serving the org that used it (see
 # HCLM_DOMAIN in src/lib/tenant-host.ts), so old links and webhooks work.
 {$HCLM_DOMAIN:localhost} {
-	reverse_proxy app:3000
+	reverse_proxy app:3000 {
+		# While a deploy restarts the app, hold requests (up to 30 s) until it's
+		# back instead of answering 502.
+		lb_try_duration 30s
+		lb_try_interval 250ms
+	}
 }
 
 # Every other HTTPS hostname: workspace subdomains, admin.<ROOT_DOMAIN>, the
@@ -22,5 +27,10 @@ https:// {
 	tls {
 		on_demand
 	}
-	reverse_proxy app:3000
+	reverse_proxy app:3000 {
+		# While a deploy restarts the app, hold requests (up to 30 s) until it's
+		# back instead of answering 502.
+		lb_try_duration 30s
+		lb_try_interval 250ms
+	}
 }
