@@ -25,6 +25,11 @@ export async function ownedAgentEntry(ctx: AgentContext, timeEntryId: string) {
 export function assertWithinSession(entry: { clockIn: Date; clockOut: Date | null }, start: Date, end: Date) {
   const sessionEnd = entry.clockOut ?? new Date();
   if (start.getTime() < entry.clockIn.getTime() - CLOCK_SKEW_MS || end.getTime() > sessionEnd.getTime() + CLOCK_SKEW_MS) {
+    // The app drops what's rejected here, so leave a trace: a computer whose
+    // clock is off loses all its activity and screenshots this way.
+    console.warn(
+      `Agent upload outside its session: ${start.toISOString()}–${end.toISOString()}, session ${entry.clockIn.toISOString()}–${entry.clockOut?.toISOString() ?? "open"}, server now ${new Date().toISOString()}`
+    );
     throw new UserFacingError("Outside the clocked-in session");
   }
 }

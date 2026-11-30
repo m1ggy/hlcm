@@ -36,6 +36,7 @@ import { POST as consent } from "@/app/api/agent/consent/route";
 import { POST as clock } from "@/app/api/agent/clock/route";
 import { POST as intervals } from "@/app/api/agent/intervals/route";
 import { GET as me } from "@/app/api/agent/me/route";
+import { POST as refresh } from "@/app/api/agent/refresh/route";
 import { clockIn } from "@/lib/actions/time-entries";
 import { setRequireDesktopClock } from "@/lib/actions/activity";
 import { getTeamActivity } from "@/lib/activity-data";
@@ -64,7 +65,7 @@ const device = { name: "Laptop", os: "win32", appVersion: "1.0.0" };
 
 async function signIn(org: typeof HOME, email: string) {
   const res = await runAsTenant(org, () => login(post({ email, password: PASSWORD, device })));
-  return { status: res.status, body: (await res.json()) as { accessToken?: string; deviceId?: string; error?: string } };
+  return { status: res.status, body: (await res.json()) as { accessToken?: string; deviceId?: string; refreshToken?: string; error?: string } };
 }
 
 beforeAll(async () => {
@@ -132,6 +133,46 @@ describe("desktop sign-in per workspace", () => {
     expect(atHome.status).toBe(200);
     const atClient = await runAsTenant(CLIENT, () => me(new Request("http://test.local/api/agent/me", { headers: { authorization: `Bearer ${body.accessToken}` } })));
     expect(atClient.status).toBe(401);
+  });
+});
+
+describe("refreshing the app's sign-in", () => {
+  async function refreshWith(deviceId: string, refreshToken: string) {
+    const res = await runAsTenant(HOME, () => refresh(post({ deviceId, refreshToken })));
+    return { status: res.status, body: (await res.json()) as { refreshToken?: string } };
+  }
+  const revokedAt = (id: string) => prisma.agentDevice.findUniqueOrThrow({ where: { id } }).then((d) => d.revokedAt);
+
+  it("accepts the replaced token once if the app never got the reply", async () => {
+    const { body } = await signIn(HOME, "sam@am-home.test");
+    const first = body.refreshToken!;
+    const lost = await refreshWith(body.deviceId!, first);
+    expect(lost.status).toBe(200);
+    // The reply was lost: the app tries again with the token it still has.
+    const retried = await refreshWith(body.deviceId!, first);
+    expect(retried.status).toBe(200);
+    expect(retried.body.refreshToken).not.toBe(lost.body.refreshToken);
+    // The retry's token works; the one from the lost reply doesn't.
+    expect((await refreshWith(body.deviceId!, retried.body.refreshToken!)).status).toBe(200);
+    expect(await revokedAt(body.deviceId!)).toBeNull();
+  });
+
+  it("signs the device out when a replaced token comes back a second time", async () => {
+    const { body } = await signIn(HOME, "sam@am-home.test");
+    const first = body.refreshToken!;
+    await refreshWith(body.deviceId!, first);
+    expect((await refreshWith(body.deviceId!, first)).status).toBe(200);
+    expect((await refreshWith(body.deviceId!, first)).status).toBe(401);
+    expect(await revokedAt(body.deviceId!)).not.toBeNull();
+  });
+
+  it("signs the device out when the replaced token comes back after the grace period", async () => {
+    const { body } = await signIn(HOME, "sam@am-home.test");
+    const first = body.refreshToken!;
+    await refreshWith(body.deviceId!, first);
+    await prisma.agentDevice.update({ where: { id: body.deviceId! }, data: { rotatedAt: new Date(Date.now() - 11 * 60_000) } });
+    expect((await refreshWith(body.deviceId!, first)).status).toBe(401);
+    expect(await revokedAt(body.deviceId!)).not.toBeNull();
   });
 });
 

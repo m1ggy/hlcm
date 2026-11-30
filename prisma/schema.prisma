@@ -3548,6 +3548,10 @@ model AgentDevice {
   appVersion       String
   refreshTokenHash String
   refreshExpiresAt DateTime
+  /// The refresh token this one replaced, accepted once more for a few minutes
+  /// in case the app never got the reply (src/lib/agent-auth.ts#refreshDevice).
+  previousRefreshTokenHash String?
+  rotatedAt                DateTime?
   lastSeenAt       DateTime?
   lastIp           String?
   revokedAt        DateTime?

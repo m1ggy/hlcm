@@ -24,6 +24,8 @@ const ALG = "HS256";
 const PURPOSE = "agent-access";
 const ACCESS_TTL = "15m";
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** How long after a refresh the replaced token still works once (a lost reply). */
+export const REFRESH_RETRY_GRACE_MS = 10 * 60 * 1000;
 // lastSeenAt is informational ("app last online") — no need to write it on
 // every request; heartbeats already land once a minute.
 const LAST_SEEN_THROTTLE_MS = 60 * 1000;
@@ -121,7 +123,19 @@ export async function refreshDevice(
   const device = await db.agentDevice.findUnique({ where: { id: deviceId }, include: { user: true } });
   if (!device || device.revokedAt || device.refreshExpiresAt < new Date()) throw new AgentAuthError();
 
-  if (!sameHash(hashToken(refreshToken), device.refreshTokenHash)) {
+  const presented = hashToken(refreshToken);
+  const current = sameHash(presented, device.refreshTokenHash);
+  // The token just replaced, presented again soon after: the app most likely
+  // never got the last reply (connection dropped, PC went to sleep). Accepted
+  // once; signing the person out over a lost reply also clocked them out.
+  const retry =
+    !current &&
+    !!device.previousRefreshTokenHash &&
+    sameHash(presented, device.previousRefreshTokenHash) &&
+    !!device.rotatedAt &&
+    Date.now() - device.rotatedAt.getTime() <= REFRESH_RETRY_GRACE_MS;
+  if (!current && !retry) {
+    // An old token used again: it may have been copied. Sign the device out.
     await db.agentDevice.update({ where: { id: device.id }, data: { revokedAt: new Date() } });
     throw new AgentAuthError();
   }
@@ -129,17 +143,26 @@ export async function refreshDevice(
 
   const nextToken = randomBytes(32).toString("base64url");
   const refreshExpiresAt = new Date(Date.now() + REFRESH_TTL_MS);
-  await db.agentDevice.update({
-    where: { id: device.id },
+  // Conditional on the token still being the one checked above, so two
+  // requests with the same token can't both get a new one.
+  const { count } = await db.agentDevice.updateMany({
+    where: current
+      ? { id: device.id, refreshTokenHash: device.refreshTokenHash }
+      : { id: device.id, previousRefreshTokenHash: device.previousRefreshTokenHash },
     data: {
       refreshTokenHash: hashToken(nextToken),
       refreshExpiresAt,
+      // A normal rotation keeps the old token for one retry; using that retry
+      // uses it up.
+      previousRefreshTokenHash: current ? device.refreshTokenHash : null,
+      rotatedAt: current ? new Date() : device.rotatedAt,
       lastSeenAt: new Date(),
       lastIp: ip,
       ...(info.appVersion ? { appVersion: info.appVersion } : {}),
       ...(info.name ? { name: info.name } : {}),
     },
   });
+  if (count === 0) throw new AgentAuthError();
   return tokensFor(device.userId, device.id, nextToken, refreshExpiresAt);
 }
 
