@@ -99,6 +99,7 @@ export default async function DashboardLayout({
                 isCaregiver={isCaregiver}
                 careRecipients={careRecipients}
                 desktopClockRequired={desktopApp.clockRequired}
+                desktopOpensBreakLink={desktopApp.opensBreakLink}
               />
             )}
             {showTaskTimer && (

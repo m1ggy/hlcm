@@ -10,6 +10,7 @@ import { toActionResult } from "@/lib/action-result";
 import { assertTimeNotLocked, assertRangeNotLocked, lockedIds } from "@/lib/payroll-lock";
 import { TimeClockError, summarizeByUser, type TimeEntryRangeInput, type BreakDeductionRule } from "@/lib/time-entries";
 import { isTrackedHere } from "@/lib/activity-monitoring";
+import { appVersionAtLeast } from "@/lib/app-version";
 import { clockInFor, clockOutFor, startBreakFor, endBreakFor, endBreakForDayFor, type LocationInput } from "@/lib/time-clock";
 
 export async function getMyActiveEntry() {
@@ -38,16 +39,24 @@ export async function getMyActiveBreak() {
  */
 export async function getMyDesktopApp() {
   const session = await requireSession();
-  if (!(await isTrackedHere(session.user.id))) return { clockRequired: false, needsApp: false };
-  const [user, device] = await Promise.all([
+  if (!(await isTrackedHere(session.user.id))) return { clockRequired: false, needsApp: false, opensBreakLink: false };
+  const [user, devices] = await Promise.all([
     db.user.findUnique({ where: { id: session.user.id }, select: { requireDesktopClock: true } }),
-    db.agentDevice.findFirst({
+    db.agentDevice.findMany({
       where: { userId: session.user.id, revokedAt: null, refreshExpiresAt: { gt: new Date() } },
-      select: { id: true },
+      select: { appVersion: true },
     }),
   ]);
-  return { clockRequired: user?.requireDesktopClock ?? false, needsApp: !device };
+  return {
+    clockRequired: user?.requireDesktopClock ?? false,
+    needsApp: devices.length === 0,
+    // The "End break in the app" link (carenela://break) needs app 0.5.0+;
+    // an older app answers it with "That connect link isn't for Carenela".
+    opensBreakLink: devices.length > 0 && devices.every((d) => appVersionAtLeast(d.appVersion, BREAK_LINK_APP_VERSION)),
+  };
 }
+
+const BREAK_LINK_APP_VERSION = "0.5.0";
 
 // Clock rules live in src/lib/time-clock.ts, shared with the desktop
 // tracker's API — these are just the web clock's session-checked entry points.

@@ -23,6 +23,7 @@ export function TimeClockWidget({
   isCaregiver = false,
   careRecipients = [],
   desktopClockRequired = false,
+  desktopOpensBreakLink = false,
 }: {
   initialClockIn: string | null;
   /** Server passes the open BreakEntry's breakStart as an ISO string, same
@@ -42,6 +43,8 @@ export function TimeClockWidget({
   /** Clock-in and end break only work from the desktop app for this user
    * (Admin > Activity). Clock out, Break and End day still work here. */
   desktopClockRequired?: boolean;
+  /** Their desktop app (0.5.0+) opens carenela://break, its end-break prompt. */
+  desktopOpensBreakLink?: boolean;
 }) {
   const [clockedInAt, setClockedInAt] = useState(initialClockIn ? new Date(initialClockIn) : null);
   const [breakStartedAt, setBreakStartedAt] = useState(initialBreakStart ? new Date(initialBreakStart) : null);
@@ -222,7 +225,13 @@ export function TimeClockWidget({
         <span className="rounded-md border border-amber-500/40 px-2 py-1 text-xs font-medium text-amber-700 dark:text-amber-400">
           On break · {formatDuration(elapsedHours)}
         </span>
-        {desktopClockRequired ? (
+        {desktopClockRequired && desktopOpensBreakLink ? (
+          // Opens the app's own "End your break?" prompt; nothing ends until
+          // they answer it there.
+          <Button variant="outline" size="sm" nativeButton={false} render={<a href="carenela://break" />}>
+            <Monitor className="size-3.5" /> End break <span className="hidden sm:inline">in the app</span>
+          </Button>
+        ) : desktopClockRequired ? (
           <span className="hidden text-xs text-muted-foreground sm:inline">End your break in the desktop app</span>
         ) : (
           <Button variant="outline" size="sm" onClick={handleEndBreak} loading={isPending}>

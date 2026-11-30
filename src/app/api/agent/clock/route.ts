@@ -11,7 +11,9 @@ const body = z.discriminatedUnion("action", [
   // stopped. Omitted = now.
   z.object({ action: z.literal("out"), at: z.iso.datetime().optional() }),
   z.object({ action: z.literal("break-start") }),
-  z.object({ action: z.literal("break-end") }),
+  // `at`: when the person came back to the computer, from the welcome-back
+  // prompt; clamped by breakResumeTime. Omitted = now.
+  z.object({ action: z.literal("break-end"), at: z.iso.datetime().optional() }),
   z.object({ action: z.literal("break-end-day") }),
 ]);
 
@@ -37,7 +39,7 @@ export async function POST(request: Request) {
         await startBreakFor(user.id);
         break;
       case "break-end":
-        await endBreakFor(user.id, origin);
+        await endBreakFor(user.id, origin, input.at ? new Date(input.at) : undefined);
         break;
       case "break-end-day":
         await endBreakForDayFor(user.id);

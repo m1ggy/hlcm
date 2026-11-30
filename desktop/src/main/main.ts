@@ -15,9 +15,10 @@ import {
 import { ApiClient, ApiError, NetworkError, SignedOutError, type ClockState, type DeviceInfo, type Me, type StoredAuth } from "./api";
 import { UploadQueue, type QueueItem } from "./queue";
 import { Tracker } from "./tracker";
+import { BreakReturnWatch, longBreakDue } from "./idle";
 import { trayIcon, type IconState } from "./icon";
 import { Updater } from "./updater";
-import { CONNECT_SCHEME, connectLinkInArgs, parseConnectLink, workspaceLabel, workspaceUrl } from "./workspace";
+import { CONNECT_SCHEME, connectLinkInArgs, isBreakLink, parseConnectLink, workspaceLabel, workspaceUrl } from "./workspace";
 import { clearAuth, rootDomain, loadAuth, loadSettings, log, queueKey, saveAuth, saveSettings } from "./store";
 
 // Carenela: tray app for office staff. Clock in/out here; while
@@ -28,6 +29,14 @@ import { clearAuth, rootDomain, loadAuth, loadSettings, log, queueKey, saveAuth,
 // heartbeat return the current state, and tracking follows it.
 
 const HEARTBEAT_MS = 60_000;
+// Welcome-back prompt: how often to check for the person coming back from
+// a break, and how far back "End break" may start work again (the server
+// clamps to the same, MAX_BREAK_RESUME_BACKDATE_MS in src/lib/time-clock.ts).
+const BREAK_CHECK_MS = 5_000;
+const MAX_RESUME_BACKDATE_MS = 30 * 60_000;
+/** "Still on break?" after this long, then again this long after "Still on break". */
+const LONG_BREAK_MS = 60 * 60_000;
+const LONG_BREAK_SNOOZE_MS = 30 * 60_000;
 const RENDERER = path.join(__dirname, "..", "..", "src", "renderer");
 const PRELOAD = path.join(__dirname, "..", "..", "src", "preload.js");
 
@@ -41,10 +50,19 @@ let lastScreenshotAt: number | null = null;
 let updater: Updater;
 let mfaChallenge: { serverUrl: string; challenge: string } | null = null;
 let pendingAutoOut: number | null = null;
+const breakWatch = new BreakReturnWatch();
+/**
+ * The end-break prompt, while it's up: why it was shown ("back" from being
+ * away, a "long" break, or the web page's "link") and when the person was
+ * back at the computer, which is when "End break" starts their work time.
+ */
+let breakPrompt: { kind: "back" | "long" | "link"; at: number } | null = null;
+/** No "Still on break?" before this (just answered "Still on break"). */
+let longBreakSnoozedUntil = 0;
 let quitting = false;
 
 let tray: Tray | null = null;
-const windows: Partial<Record<"login" | "consent" | "panel", BrowserWindow>> = {};
+const windows: Partial<Record<"login" | "consent" | "panel" | "welcome", BrowserWindow>> = {};
 
 const deviceInfo: DeviceInfo = {
   name: os.hostname().slice(0, 100),
@@ -59,11 +77,18 @@ let tracker: Tracker;
 // Windows
 // ---------------------------------------------------------------------------
 
-function openWindow(name: keyof typeof windows, options: { width: number; height: number; alwaysOnTop?: boolean; closable?: boolean }) {
+function openWindow(
+  name: keyof typeof windows,
+  options: { width: number; height: number; alwaysOnTop?: boolean; closable?: boolean; inactive?: boolean }
+) {
   const existing = windows[name];
   if (existing && !existing.isDestroyed()) {
-    existing.show();
-    existing.focus();
+    if (options.inactive) {
+      existing.showInactive();
+    } else {
+      existing.show();
+      existing.focus();
+    }
     return existing;
   }
   const win = new BrowserWindow({
@@ -81,7 +106,9 @@ function openWindow(name: keyof typeof windows, options: { width: number; height
   });
   win.setMenu(null);
   win.loadFile(path.join(RENDERER, `${name}.html`));
-  win.once("ready-to-show", () => win.show());
+  // inactive: shown without taking focus, so it can't swallow what the
+  // person is typing into another app.
+  win.once("ready-to-show", () => (options.inactive ? win.showInactive() : win.show()));
   // External links open in the real browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith("https://") || url.startsWith("http://localhost")) void shell.openExternal(url);
@@ -129,6 +156,8 @@ function viewState() {
     status: me?.status ?? "CLOCKED_OUT",
     clockIn: me?.openEntry?.clockIn ?? null,
     breakStart: me?.openBreak?.breakStart ?? null,
+    promptKind: breakPrompt?.kind ?? null,
+    resumeFrom: breakPrompt ? new Date(resumeTime()).toISOString() : null,
     trackedHere: !!me?.openEntry?.trackingThisDevice,
     openSource: me?.openEntry?.source ?? null,
     consentNeeded: !!me && !me.policy.accepted,
@@ -193,6 +222,88 @@ function updateTray() {
   tray.setContextMenu(Menu.buildFromTemplate(template));
 }
 
+// ---------------------------------------------------------------------------
+// Welcome back from a break
+// ---------------------------------------------------------------------------
+
+/**
+ * When "End break" starts work again: when they came back from being away
+ * (at most 30 minutes ago), otherwise when they answer.
+ */
+function resumeTime() {
+  if (breakPrompt?.kind !== "back") return Date.now();
+  return Math.max(breakPrompt.at, Date.now() - MAX_RESUME_BACKDATE_MS);
+}
+
+function dismissBreakPrompt() {
+  breakPrompt = null;
+  breakWatch.reset();
+  closeWindow("welcome");
+}
+
+function showBreakPrompt(kind: "back" | "long" | "link", at: number) {
+  breakPrompt = { kind, at };
+  // Asked for from the web page: in front, with focus. Otherwise it must not
+  // take the keyboard from whatever the person is typing into.
+  const win = openWindow("welcome", { width: 360, height: 250, alwaysOnTop: true, inactive: kind !== "link" });
+  // Closed with the window's X: same as "Still on break".
+  win.removeAllListeners("closed");
+  win.on("closed", () => {
+    delete windows.welcome;
+    if (breakPrompt) stillOnBreak();
+  });
+  broadcast();
+}
+
+function stillOnBreak() {
+  breakPrompt = null;
+  breakWatch.reset();
+  longBreakSnoozedUntil = Date.now() + LONG_BREAK_SNOOZE_MS;
+}
+
+/**
+ * Every 5 s while on a break: back at the computer after stepping away
+ * ("Welcome back"), or at it for a long break ("Still on break?")? Ask.
+ */
+function checkBreakReturn() {
+  if (!api || me?.status !== "ON_BREAK" || !me.openBreak) {
+    if (breakPrompt || windows.welcome) dismissBreakPrompt();
+    breakWatch.reset();
+    longBreakSnoozedUntil = 0;
+    return;
+  }
+  if (breakPrompt) return;
+  const now = Date.now();
+  const idle = powerMonitor.getSystemIdleTime();
+  const breakStart = Date.parse(me.openBreak.breakStart);
+  const back = breakWatch.update(now, idle);
+  if (back !== null) showBreakPrompt("back", Math.max(back, breakStart));
+  else if (longBreakDue(now, breakStart, idle, longBreakSnoozedUntil, LONG_BREAK_MS)) showBreakPrompt("long", now);
+}
+
+/** carenela://break from the web page's "End break in the app" button. */
+async function breakFromLink() {
+  // The break may have started on the web since the last heartbeat.
+  await heartbeat();
+  if (api && me?.status === "ON_BREAK" && me.openBreak) showBreakPrompt("link", Date.now());
+  else showPanel();
+}
+
+async function answerWelcome(answer: "end" | "still" | "day"): Promise<{ ok: boolean; error?: string }> {
+  if (answer === "still") {
+    stillOnBreak();
+    closeWindow("welcome");
+    broadcast();
+    return { ok: true };
+  }
+  const result = answer === "end" ? await runClock("break-end", resumeTime()) : await runClock("break-end-day");
+  if (result.ok) {
+    dismissBreakPrompt();
+    broadcast();
+  }
+  return result;
+}
+
 function notify(body: string) {
   if (Notification.isSupported()) new Notification({ title: "Carenela", body, silent: true }).show();
 }
@@ -201,6 +312,8 @@ function notify(body: string) {
 function applyClockState(state: ClockState) {
   const wasTracking = tracker.tracking;
   me = me ? { ...me, ...state } : me;
+  // Break ended somewhere else (the web, the panel): the question is moot.
+  if (state.status !== "ON_BREAK" && (breakPrompt || windows.welcome)) dismissBreakPrompt();
   tracker.setNoInputLimit(state.autoClockOutIdleMinutes);
   const entry = state.openEntry;
   if (entry?.trackingThisDevice) {
@@ -401,6 +514,7 @@ async function dropSignIn(message: string | null) {
   lastError = message;
   closeWindow("panel");
   closeWindow("consent");
+  dismissBreakPrompt();
 }
 
 async function sendItem(item: QueueItem) {
@@ -432,6 +546,7 @@ function receiveLink(raw: string) {
     pendingLink = raw;
     return;
   }
+  if (isBreakLink(raw)) return void breakFromLink();
   void connectWithLink(raw);
 }
 
@@ -560,6 +675,11 @@ function registerIpc() {
     return runClock(action);
   });
 
+  ipcMain.handle("welcome:answer", (_event, answer: unknown) => {
+    if (answer !== "end" && answer !== "still" && answer !== "day") return { ok: false, error: "Unknown answer" };
+    return answerWelcome(answer);
+  });
+
   ipcMain.handle("app:openWeb", () => {
     if (api) void shell.openExternal(api.serverUrl);
   });
@@ -640,10 +760,12 @@ if (!app.requestSingleInstanceLock()) {
     if (pendingLink) {
       const link = pendingLink;
       pendingLink = null;
-      void connectWithLink(link);
+      if (isBreakLink(link)) void breakFromLink();
+      else void connectWithLink(link);
     }
 
     setInterval(() => void heartbeat(), HEARTBEAT_MS);
+    setInterval(checkBreakReturn, BREAK_CHECK_MS);
     // Back from sleep: catch up with the server right away.
     powerMonitor.on("resume", () => void heartbeat());
     // OS shutdown: keep what we have on disk; the server closes the session

@@ -11,6 +11,7 @@ const INVOKE_CHANNELS = [
   "consent:get",
   "consent:accept",
   "clock:run",
+  "welcome:answer",
   "app:openWeb",
   "app:signOut",
 ];

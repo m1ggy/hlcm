@@ -78,3 +78,17 @@ export function parseConnectLink(raw: string, rootDomain: string, allowLocal: bo
 export function connectLinkInArgs(argv: string[]): string | null {
   return argv.find((arg) => arg.toLowerCase().startsWith(`${CONNECT_SCHEME}:`)) ?? null;
 }
+
+/**
+ * The web page's "End break in the app" link: carenela://break. It carries
+ * nothing; the app only opens its own end-break prompt for whoever is signed
+ * in, so a link from anywhere can't do more than show that question.
+ */
+export function isBreakLink(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.protocol === `${CONNECT_SCHEME}:` && (url.hostname || url.pathname.replace(/^\/+|\/+$/g, "")) === "break";
+  } catch {
+    return false;
+  }
+}

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { connectLinkInArgs, parseConnectLink, workspaceLabel, workspaceUrl } from "./workspace";
+import { connectLinkInArgs, isBreakLink, parseConnectLink, workspaceLabel, workspaceUrl } from "./workspace";
 
 test("a short name is a workspace on the root domain", () => {
   assert.equal(workspaceUrl("CTK", "carenela.com"), "https://ctk.carenela.com");
@@ -49,4 +49,13 @@ test("a local test server is only accepted when allowed", () => {
 test("the connect link is picked out of command-line arguments", () => {
   assert.equal(connectLinkInArgs(["Carenela.exe", "--flag", "carenela://connect?code=x"]), "carenela://connect?code=x");
   assert.equal(connectLinkInArgs(["Carenela.exe"]), null);
+});
+
+test("the end-break link is recognised, and nothing else is", () => {
+  assert.equal(isBreakLink("carenela://break"), true);
+  assert.equal(isBreakLink("carenela://break/"), true);
+  assert.equal(isBreakLink("carenela:break"), true);
+  assert.equal(isBreakLink("carenela://connect?code=x"), false);
+  assert.equal(isBreakLink("https://break"), false);
+  assert.equal(isBreakLink("not a url"), false);
 });

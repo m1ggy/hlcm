@@ -40,6 +40,7 @@ import { clockIn } from "@/lib/actions/time-entries";
 import { setRequireDesktopClock } from "@/lib/actions/activity";
 import { getTeamActivity } from "@/lib/activity-data";
 import { saveMonitoringSettings } from "@/lib/actions/monitoring-settings";
+import { breakResumeTime } from "@/lib/time-clock";
 
 // Activity monitoring scope v2 (docs/activity-monitoring-plan.md): per
 // workspace, add-on + switch, never linked accounts, tokens bound to their
@@ -196,6 +197,50 @@ describe("clocking and tracking from the app", () => {
     expect(entry.clockOut?.getTime()).toBe(at.getTime());
     expect(entry.autoClosed).toBe(true);
     expect(entry.source).toBe("AGENT");
+  });
+
+  it("welcome back: ending a break from the prompt starts work when the person came back", async () => {
+    const h = tenantDb(HOME.id);
+    const run = (body: unknown) => runAsTenant(HOME, async () => (await clock(post(body, token))).json());
+    const MIN = 60_000;
+
+    // On a break that started 20 minutes ago; back at the computer 10 minutes ago.
+    await run({ action: "in" });
+    await run({ action: "break-start" });
+    const brk = await h.breakEntry.findFirstOrThrow({ where: { userId: ids.staff, breakEnd: null } });
+    await h.breakEntry.update({ where: { id: brk.id }, data: { breakStart: new Date(Date.now() - 20 * MIN) } });
+    const cameBack = new Date(Date.now() - 10 * MIN);
+    const state = await run({ action: "break-end", at: cameBack.toISOString() });
+    expect(state.status).toBe("CLOCKED_IN");
+    expect((await h.breakEntry.findUniqueOrThrow({ where: { id: brk.id } })).breakEnd?.getTime()).toBe(cameBack.getTime());
+    const resumed = await h.timeEntry.findUniqueOrThrow({ where: { id: state.openEntry.id } });
+    expect(resumed.clockIn.getTime()).toBe(cameBack.getTime());
+    expect(resumed.source).toBe("AGENT");
+
+    // A prompt left for 90 minutes credits at most 30 of them.
+    await run({ action: "break-start" });
+    const long = await h.breakEntry.findFirstOrThrow({ where: { userId: ids.staff, breakEnd: null } });
+    await h.breakEntry.update({ where: { id: long.id }, data: { breakStart: new Date(Date.now() - 120 * MIN) } });
+    const before = Date.now();
+    const late = await run({ action: "break-end", at: new Date(Date.now() - 90 * MIN).toISOString() });
+    const lateIn = (await h.timeEntry.findUniqueOrThrow({ where: { id: late.openEntry.id } })).clockIn.getTime();
+    expect(lateIn).toBeGreaterThanOrEqual(before - 30 * MIN);
+    expect(lateIn).toBeLessThanOrEqual(Date.now() - 30 * MIN + 1000);
+
+    await run({ action: "out" });
+  });
+
+  it("welcome back: the resume time stays inside the break and never in the future", () => {
+    const now = new Date("2026-11-30T15:00:00Z");
+    const start = new Date("2026-11-30T14:50:00Z");
+    expect(breakResumeTime(start, now)).toEqual(now);
+    expect(breakResumeTime(start, now, new Date("2026-11-30T14:55:00Z"))).toEqual(new Date("2026-11-30T14:55:00Z"));
+    // Before the break began → the break's start.
+    expect(breakResumeTime(start, now, new Date("2026-11-30T14:00:00Z"))).toEqual(start);
+    // In the future → now.
+    expect(breakResumeTime(start, now, new Date("2026-11-30T16:00:00Z"))).toEqual(now);
+    // Garbage → now.
+    expect(breakResumeTime(start, now, new Date("nope"))).toEqual(now);
   });
 
   it("blocks web clock-in once the owner requires the app", async () => {

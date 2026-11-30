@@ -197,11 +197,28 @@ export async function startBreakFor(userId: string) {
   return breakEntry;
 }
 
+/** How far back the desktop app's welcome-back prompt may end a break. */
+export const MAX_BREAK_RESUME_BACKDATE_MS = 30 * 60 * 1000;
+
+/**
+ * When work resumes after a break. The desktop app's welcome-back prompt
+ * (desktop/src/main/idle.ts) sends the moment the person came back to the
+ * computer, so answering it a few minutes late doesn't cost them that time.
+ * Never before the break began, never in the future, and never more than
+ * MAX_BREAK_RESUME_BACKDATE_MS ago (a prompt left unanswered for an hour
+ * isn't an hour of work nobody saw).
+ */
+export function breakResumeTime(breakStart: Date, now: Date, cameBackAt?: Date): Date {
+  if (!cameBackAt || Number.isNaN(cameBackAt.getTime())) return now;
+  const earliest = Math.max(breakStart.getTime(), now.getTime() - MAX_BREAK_RESUME_BACKDATE_MS);
+  return new Date(Math.min(now.getTime(), Math.max(earliest, cameBackAt.getTime())));
+}
+
 /** Ends a break and resumes work: closes the BreakEntry and opens a fresh
  * TimeEntry, credited to whichever clock (web or desktop) resumed it. Use
  * endBreakForDayFor instead if the break turned into being done for the
- * day rather than a return to work. */
-export async function endBreakFor(userId: string, origin: ClockOrigin = WEB) {
+ * day rather than a return to work. `cameBackAt`: see breakResumeTime. */
+export async function endBreakFor(userId: string, origin: ClockOrigin = WEB, cameBackAt?: Date) {
   await assertClockOriginAllowed(userId, origin);
   const openBreak = await findOpenBreak(userId);
   if (!openBreak) throw new TimeClockError("Not on a break");
@@ -212,12 +229,13 @@ export async function endBreakFor(userId: string, origin: ClockOrigin = WEB) {
   const beforeBreak = await entryBeforeBreak(userId, openBreak.breakStart);
 
   const now = new Date();
+  const resumeAt = breakResumeTime(openBreak.breakStart, now, cameBackAt);
   const entry = await db.$transaction(async (tx) => {
-    await tx.breakEntry.update({ where: { id: openBreak.id }, data: { breakEnd: now } });
+    await tx.breakEntry.update({ where: { id: openBreak.id }, data: { breakEnd: resumeAt } });
     return tx.timeEntry.create({
       data: {
         userId,
-        clockIn: now,
+        clockIn: resumeAt,
         careRecipientId: beforeBreak?.careRecipientId ?? null,
         visitStartId: beforeBreak?.careRecipientId ? (beforeBreak.visitStartId ?? beforeBreak.id) : null,
         source: origin.source,
@@ -227,7 +245,13 @@ export async function endBreakFor(userId: string, origin: ClockOrigin = WEB) {
     });
   });
 
-  await recordAudit({ entityType: "BreakEntry", entityId: openBreak.id, action: "end_break", actorId: userId });
+  await recordAudit({
+    entityType: "BreakEntry",
+    entityId: openBreak.id,
+    action: "end_break",
+    actorId: userId,
+    ...(resumeAt.getTime() !== now.getTime() ? { field: "breakEnd", newValue: resumeAt.toISOString() } : {}),
+  });
   return entry;
 }
 

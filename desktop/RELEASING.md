@@ -29,6 +29,11 @@ download page (`/time/app`):
    (plus localhost when run with `npm start`) and always asks before
    connecting.
 
+   On a break, the web header's **End break in the app** button opens
+   `carenela://break` (app 0.5.0 and later; the button only shows when all
+   of the person's connected apps are 0.5.0+). The link carries nothing: it
+   only opens the app's own "End your break?" prompt for whoever is signed in.
+
 2. Screenshot retention backstop on the bucket. The app server already deletes
    screenshots older than 90 days every day (`src/lib/activity-retention.ts`);
    this lifecycle rule catches anything it misses, including old versions
