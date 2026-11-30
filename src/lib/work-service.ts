@@ -110,7 +110,7 @@ async function assertAssignable(actor: WorkActor, userIds: string[]) {
 }
 
 export async function createProject(actor: WorkActor, input: ProjectInput) {
-  requireManager(actor);
+  if (!actor.scope.canCreateProjects) throw new UserFacingError("Only the team can create projects");
   const data = parse(projectSchema, input);
   if (data.leadId) await assertAssignable(actor, [data.leadId]);
   const project = await db.workProject.create({
@@ -131,10 +131,13 @@ export async function createProject(actor: WorkActor, input: ProjectInput) {
 }
 
 export async function updateProject(actor: WorkActor, projectId: string, input: Partial<ProjectInput>) {
-  requireManager(actor);
   const data = parse(projectSchema.partial(), input);
   const before = await db.workProject.findUnique({ where: { id: projectId } });
   if (!before) throw new UserFacingError("That project doesn't exist");
+  // Managers change any project; the rest of the team, the ones they created.
+  if (!(actor.scope.canManageProjects || (actor.scope.canCreateProjects && before.createdById === actor.userId))) {
+    throw new UserFacingError("Only managers can change projects someone else created");
+  }
   if (data.leadId) await assertAssignable(actor, [data.leadId]);
   const project = await db.workProject.update({
     where: { id: projectId },

@@ -18,7 +18,7 @@ export default async function WorkPage() {
   const { scope, org } = await requireWorkViewer();
   const [projects, people, requestable, pending] = await Promise.all([
     listProjects(scope),
-    scope.canManageProjects ? listAssignableUsers(org.kind) : Promise.resolve([]),
+    scope.canCreateProjects ? listAssignableUsers(org.kind) : Promise.resolve([]),
     scope.canRequestTasks ? listRequestableProjects(scope) : Promise.resolve([]),
     listPendingRequests(scope),
   ]);
@@ -52,7 +52,7 @@ export default async function WorkPage() {
           {scope.canRequestTasks && (
             <RequestTaskDialog projects={requestable} />
           )}
-          {scope.canManageProjects && (
+          {scope.canCreateProjects && (
             <ProjectFormDialog people={people} />
           )}
         </div>
@@ -63,7 +63,7 @@ export default async function WorkPage() {
           <FolderKanban className="size-8 text-muted-foreground" aria-hidden />
           <p className="font-heading text-lg font-semibold">No projects yet</p>
           <p className="max-w-sm text-sm text-muted-foreground">
-            {scope.canManageProjects
+            {scope.canCreateProjects
               ? "Create a project to start adding tasks. Clients see the projects and tasks you leave visible to them."
               : scope.side === "client"
                 ? "When the team starts a project for you, it shows up here with its progress."

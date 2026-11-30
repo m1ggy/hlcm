@@ -13,6 +13,7 @@ import {
   moveTask,
   requestTask,
   setAssignees,
+  updateProject,
   updateTask,
   type WorkActor,
 } from "@/lib/work-service";
@@ -69,7 +70,7 @@ describe("who is on which side", () => {
   it("in a client's workspace, its own owner is client-side and the managing company's people are the team", () => {
     expect(owner.scope).toMatchObject({ side: "client", canEditTasks: false, canSeeInternal: false, canRequestTasks: true });
     expect(manager.scope).toMatchObject({ side: "team", canManageProjects: true, canSeeInternal: true });
-    expect(va.scope).toMatchObject({ side: "team", canManageProjects: false, canEditTasks: true });
+    expect(va.scope).toMatchObject({ side: "team", canManageProjects: false, canCreateProjects: true, canEditTasks: true });
   });
 
   it("in a full workspace, CLIENT users are client-side and caregivers have no access", () => {
@@ -85,10 +86,9 @@ describe("projects and tasks", () => {
   let shownTaskId = "";
   let hiddenTaskId = "";
 
-  it("only managers create projects; the team adds tasks", async () => {
+  it("the team creates projects (the client can't) and adds tasks", async () => {
     await inClient(async () => {
-      await expect(createProject(va, { name: "Nope" })).rejects.toThrow(/Only managers/);
-      await expect(createProject(owner, { name: "Nope" })).rejects.toThrow(/Only managers/);
+      await expect(createProject(owner, { name: "Nope" })).rejects.toThrow(/Only the team/);
       projectId = (await createProject(manager, { name: "Website relaunch", leadId: managerId })).id;
       hiddenProjectId = (await createProject(manager, { name: "Internal ops", clientVisible: false })).id;
 
@@ -212,5 +212,20 @@ describe("database rules", () => {
     await expect(
       tenantDb(HOME.id).workTask.create({ data: { projectId: project.id, title: "x", createdById: vaId } })
     ).rejects.toThrow();
+  });
+});
+
+describe("staff and their own projects", () => {
+  it("staff create a project and edit it, but not a manager's", async () => {
+    await inClient(async () => {
+      const mine = await createProject(va, { name: "Onboarding checklist" });
+      expect(mine.createdById).toBe(va.userId);
+      await createTask(va, { projectId: mine.id, title: "First task" });
+      expect((await updateProject(va, mine.id, { name: "Onboarding" })).name).toBe("Onboarding");
+
+      const theirs = await createProject(manager, { name: "Manager's plan" });
+      await expect(updateProject(va, theirs.id, { name: "Hijacked" })).rejects.toThrow(/someone else created/);
+      expect((await updateProject(manager, mine.id, { status: "ON_HOLD" })).status).toBe("ON_HOLD");
+    });
   });
 });

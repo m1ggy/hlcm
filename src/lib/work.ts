@@ -94,8 +94,10 @@ export type WorkViewer = {
 
 export type WorkScope = {
   side: "team" | "client" | "none";
-  /** Create, edit and archive projects; decline client requests. */
+  /** Edit and archive any project; decline client requests; team settings. */
   canManageProjects: boolean;
+  /** Create projects, and edit the ones they created. The whole team. */
+  canCreateProjects: boolean;
   /** Create, edit, assign and complete tasks. */
   canEditTasks: boolean;
   /** Internal comments, hidden tasks/projects, hours. */
@@ -106,8 +108,8 @@ export type WorkScope = {
 };
 
 const MANAGERS = ["DEVELOPER", "OWNER", "ADMIN", "MANAGER"];
-const NONE: WorkScope = { side: "none", canManageProjects: false, canEditTasks: false, canSeeInternal: false, canRequestTasks: false, canComment: false };
-const CLIENT: WorkScope = { side: "client", canManageProjects: false, canEditTasks: false, canSeeInternal: false, canRequestTasks: true, canComment: true };
+const NONE: WorkScope = { side: "none", canManageProjects: false, canCreateProjects: false, canEditTasks: false, canSeeInternal: false, canRequestTasks: false, canComment: false };
+const CLIENT: WorkScope = { side: "client", canManageProjects: false, canCreateProjects: false, canEditTasks: false, canSeeInternal: false, canRequestTasks: true, canComment: true };
 
 export function workScope(viewer: WorkViewer): WorkScope {
   if (viewer.role === "CAREGIVER") return NONE;
@@ -120,6 +122,7 @@ export function workScope(viewer: WorkViewer): WorkScope {
   return {
     side: "team",
     canManageProjects: MANAGERS.includes(viewer.role),
+    canCreateProjects: true,
     canEditTasks: true,
     canSeeInternal: true,
     canRequestTasks: false,

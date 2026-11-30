@@ -54,7 +54,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
             {scope.canRequestTasks && (
               <RequestTaskDialog projects={[{ id: project.id, name: project.name }]} defaultProjectId={project.id} />
             )}
-            {scope.canManageProjects && (
+            {(scope.canManageProjects || (scope.canCreateProjects && project.createdById === viewer.userId)) && (
               <ProjectFormDialog
                 people={people}
                 project={{
