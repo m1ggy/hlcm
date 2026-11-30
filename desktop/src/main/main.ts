@@ -330,7 +330,10 @@ function handleError(error: unknown, context: string) {
     void forceSignedOut(error.message);
     return;
   }
-  if (error instanceof NetworkError) {
+  // 502/503/504: the server is restarting (a deploy) or down. Same as
+  // offline, so the next heartbeat that gets through clears the message;
+  // shown as an ApiError it stayed on screen until the next clock action.
+  if (error instanceof NetworkError || (error instanceof ApiError && error.status >= 502 && error.status <= 504)) {
     online = false;
     lastError = "Can't reach the server.";
   } else if (error instanceof ApiError) {
