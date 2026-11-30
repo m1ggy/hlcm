@@ -5,13 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import QRCode from "qrcode";
-import { Check, Copy, Download, ExternalLink, MoreHorizontal, Pencil, Power, QrCode, Trash2 } from "lucide-react";
+import { Check, Copy, Download, ExternalLink, MoreHorizontal, Pencil, Power, Printer, QrCode, Trash2 } from "lucide-react";
 import { deleteFormTemplate, duplicateFormTemplate, setFormActive } from "@/lib/actions/form-templates";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
-/** A form card's actions: copy link, open, QR code, and (managers) edit/duplicate/turn off/delete. */
+/** A form card's actions: copy link, open, QR code, print blank, and (managers) edit/duplicate/turn off/delete. */
 export function FormRowActions({
   id,
   slug,
@@ -69,6 +69,9 @@ export function FormRowActions({
           </Button>
         </>
       )}
+      <Button variant="ghost" size="sm" nativeButton={false} render={<Link href={`/intake/forms/${id}/print`} />}>
+        <Printer className="size-3.5" /> Print
+      </Button>
       {canManage && (
         <>
           <Button variant="ghost" size="sm" nativeButton={false} render={<Link href={`/intake/forms/${id}`} />}>

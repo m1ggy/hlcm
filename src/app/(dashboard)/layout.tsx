@@ -72,7 +72,7 @@ export default async function DashboardLayout({
       <AppSidebar />
       <SidebarInset>
         {session?.user?.isSupport && (
-          <div role="status" className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+          <div role="status" data-print-hide className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
             You&apos;re in {org.name} as a platform admin. Everything you do is recorded in its audit log, which its owners can see.{" "}
             <a href={`${orgAppUrl(PLATFORM_SLUG)}/platform`} className="font-medium underline">
               Back to the console
@@ -144,7 +144,7 @@ export default async function DashboardLayout({
           </div>
         </header>
         {/* Extra bottom padding on phones keeps content clear of the caregiver tab bar. */}
-        <main className={`w-full min-w-0 flex-1 px-4 py-6 md:px-6 ${isCaregiver ? "pb-24 md:pb-6" : ""}`}>{children}</main>
+        <main className={`w-full min-w-0 flex-1 px-4 py-6 md:px-6 print:p-0 ${isCaregiver ? "pb-24 md:pb-6" : ""}`}>{children}</main>
         {isCaregiver && <CaregiverBottomNav tasksWorkspace={tasksWorkspace} />}
       </SidebarInset>
       <CommandPalette isAdmin={isAdmin(session?.user?.role)} />

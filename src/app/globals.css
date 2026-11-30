@@ -263,4 +263,13 @@
   body {
     background: #ffffff;
   }
+  /* The inset layout's grey frame, margin and shadow would print as a
+     border around every page. */
+  [data-slot="sidebar-wrapper"],
+  [data-slot="sidebar-inset"] {
+    background: #ffffff !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
 }
