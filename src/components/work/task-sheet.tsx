@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { BookmarkPlus, Check, Download, Lock, MessageSquarePlus, Paperclip, Play, Repeat, Trash2, Users } from "lucide-react";
+import { BellRing, BookmarkPlus, Check, Download, Lock, MessageSquarePlus, Paperclip, Play, Repeat, Trash2, Users } from "lucide-react";
 import {
   addCommentAction,
   approveRequestAction,
@@ -13,6 +13,7 @@ import {
   deleteTaskAction,
   deleteWorkTaskFileAction,
   getTaskDetailAction,
+  nudgeTaskAction,
   saveTemplateAction,
   setAssigneesAction,
   startWorkTimerAction,
@@ -66,6 +67,97 @@ function dayValue(d: Date | string | null) {
 
 function when(d: Date | string) {
   return new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Quiet this long and the panel says so, to help a manager spot it. */
+const QUIET_DAYS = 3;
+const NUDGE_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+
+function agoLabel(ms: number) {
+  const mins = Math.round(ms / 60_000);
+  if (mins < 60) return `${Math.max(1, mins)} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+/**
+ * Managers: how long the task has been quiet, and a Nudge button that
+ * notifies and emails the people on it (src/lib/work-service.ts#nudgeTask).
+ */
+function NudgeBar({
+  task,
+  currentUserId,
+  isPending,
+  onNudge,
+}: {
+  task: TaskDetail;
+  currentUserId: string;
+  isPending: boolean;
+  onNudge: (note: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  // Rendered from the task as loaded; a fresh load follows every nudge.
+  const [now] = useState(() => Date.now());
+  const others = task.assignees.filter((a) => a.user.id !== currentUserId);
+  const lastUpdate = task.activities.find((a) => a.kind !== "NUDGED");
+  const lastNudge = task.activities.find((a) => a.kind === "NUDGED");
+  const quietFor = now - new Date(lastUpdate?.occurredAt ?? task.createdAt).getTime();
+  const coolingDown = lastNudge ? now - new Date(lastNudge.occurredAt).getTime() < NUDGE_COOLDOWN_MS : false;
+  const quiet = quietFor >= QUIET_DAYS * DAY_MS;
+
+  return (
+    <div className={cn("space-y-2 rounded-lg border px-3 py-2 text-sm", quiet && "border-amber-500/40 bg-amber-500/5")}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-muted-foreground">
+          {quiet ? <span className="font-medium text-amber-700 dark:text-amber-400">No updates for {agoLabel(quietFor).replace(" ago", "")}</span> : <>Last update {agoLabel(quietFor)}</>}
+          {lastNudge && (
+            <>
+              {" · "}Nudged by {lastNudge.actor.name} {agoLabel(now - new Date(lastNudge.occurredAt).getTime())}
+            </>
+          )}
+        </p>
+        {!open && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={others.length === 0 || coolingDown}
+            title={others.length === 0 ? "Assign someone first" : coolingDown ? "You can nudge again 4 hours after the last nudge" : undefined}
+            onClick={() => setOpen(true)}
+          >
+            <BellRing className="size-3.5" /> Nudge
+          </Button>
+        )}
+      </div>
+      {open && (
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onNudge(note.trim());
+            setOpen(false);
+            setNote("");
+          }}
+        >
+          <Label htmlFor="nudge-note">
+            Nudge {others.map((a) => a.user.name).join(", ")}. They get a notification and an email. Add a note (optional):
+          </Label>
+          <Textarea id="nudge-note" rows={2} maxLength={500} placeholder="Any update on this?" value={note} onChange={(e) => setNote(e.target.value)} />
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" loading={isPending}>
+              <BellRing className="size-3.5" /> Send nudge
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -309,6 +401,10 @@ function TaskBody({
             </Button>
           )}
         </div>
+      )}
+
+      {scope.canManageProjects && isOpenStatus(status) && !pending && (
+        <NudgeBar task={task} currentUserId={currentUserId} isPending={isPending} onNudge={(note) => run(() => nudgeTaskAction(task.id, note, o), "Nudge sent")} />
       )}
 
       {task.declineReason && status === "CANCELLED" && (

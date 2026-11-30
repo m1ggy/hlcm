@@ -44,7 +44,12 @@ const NOTIFICATION_HEADINGS: Record<$Enums.NotificationType, string> = {
   EOD_COMMENTED: "Comment on your report",
   FORM_SUBMITTED: "New form submission",
   WORK_TASK_URGENT: "Task marked urgent",
+  WORK_TASK_NUDGED: "A nudge on your task",
 };
+
+function escapeHtml(value: string) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
 
 // Fire-and-forget from inside a mutation — never let a notification failure
 // break the actual action, and never notify a user about their own action.
@@ -71,7 +76,8 @@ export async function notify(entry: NotifyEntry, actorId: string) {
         subject: entry.message,
         html: renderEmailLayout({
           heading: NOTIFICATION_HEADINGS[entry.type],
-          bodyHtml: `<p style="margin:0">${entry.message}</p>`,
+          // Messages carry what people typed (task titles, a nudge's note).
+          bodyHtml: `<p style="margin:0">${escapeHtml(entry.message)}</p>`,
           ctaLabel: `View in ${brand}`,
           ctaUrl: link,
           preheader: entry.message,

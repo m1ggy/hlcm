@@ -8,6 +8,7 @@ import {
   WORK_REPEATS,
   WORK_TASK_PRIORITIES,
   WORK_TASK_STATUSES,
+  isOpenStatus,
   nextRepeatDate,
   projectWhere,
   taskWhere,
@@ -439,6 +440,47 @@ export async function deleteTask(actor: WorkActor, taskId: string) {
   await db.workTask.delete({ where: { id: taskId } });
   await recordAudit({ entityType: "WorkTask", entityId: taskId, action: "delete", actorId: actor.userId, oldValue: task.title });
   return task;
+}
+
+// ---- Nudge ----------------------------------------------------------------
+
+/** One nudge per task in this long, so the people on it aren't spammed. */
+export const NUDGE_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+
+const nudgeSchema = z.object({ note: z.string().trim().max(500, "Keep the note under 500 characters").optional() });
+
+/**
+ * A manager nudges the people on a task that's gone quiet: each gets an
+ * in-app notification and an email (unless they turned email off). Logged
+ * on the task's activity, team only. Never the manager themselves.
+ */
+export async function nudgeTask(actor: WorkActor, taskId: string, input: { note?: string } = {}) {
+  if (!actor.scope.canManageProjects) throw new UserFacingError("Only managers can nudge");
+  const { note } = parse(nudgeSchema, input);
+  const task = await findVisibleTask(actor, taskId);
+  if (!isOpenStatus(task.status as WorkTaskStatus)) throw new UserFacingError("This task is already finished");
+  const recipientIds = task.assignees.map((a) => a.userId).filter((id) => id !== actor.userId);
+  if (recipientIds.length === 0) throw new UserFacingError("Assign someone to the task first: there's no one to nudge");
+
+  const last = await db.workTaskActivity.findFirst({ where: { taskId, kind: "NUDGED" }, orderBy: { occurredAt: "desc" }, select: { occurredAt: true } });
+  if (last && Date.now() - last.occurredAt.getTime() < NUDGE_COOLDOWN_MS) {
+    const mins = Math.max(1, Math.round((Date.now() - last.occurredAt.getTime()) / 60_000));
+    const ago = mins < 60 ? `${mins} min` : `${Math.round(mins / 60)} h`;
+    throw new UserFacingError(`Already nudged ${ago} ago. You can nudge again after 4 hours.`);
+  }
+
+  const [me, people] = await Promise.all([
+    db.user.findUnique({ where: { id: actor.userId }, select: { name: true } }),
+    db.user.findMany({ where: { id: { in: recipientIds }, active: true }, select: { id: true, name: true } }),
+  ]);
+  if (people.length === 0) throw new UserFacingError("No one active is assigned to this task");
+  const by = me?.name ?? "A manager";
+  const message = `${by} nudged you about "${task.title}" in ${task.project.name}${note ? `: ${note}` : ""}`;
+  const names = people.map((p) => p.name).join(", ");
+  await logActivity(task, actor.userId, "NUDGED", { to: note ? `${names}: "${note}"` : names, clientVisible: false });
+  await recordAudit({ entityType: "WorkTask", entityId: taskId, action: "nudge", actorId: actor.userId, newValue: { to: people.map((p) => p.id), note: note ?? null } });
+  const notifications: WorkNotification[] = people.map((p) => ({ userId: p.id, type: "WORK_TASK_NUDGED", message, entityType: "WorkTask", entityId: taskId }));
+  return { notifications, nudged: people.map((p) => p.name) };
 }
 
 // ---- Comments -------------------------------------------------------------

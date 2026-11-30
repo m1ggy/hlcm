@@ -111,6 +111,18 @@ export async function setAssigneesAction(taskId: string, userIds: string[], orgI
   });
 }
 
+export async function nudgeTaskAction(taskId: string, note?: string, orgId?: string) {
+  return toActionResult(async () => {
+    const names = await inWorkspace(orgId, async (a) => {
+      const { notifications, nudged } = await work.nudgeTask(a, taskId, { note });
+      await send(notifications, a.userId);
+      return nudged;
+    });
+    refresh();
+    return names;
+  });
+}
+
 export async function deleteTaskAction(taskId: string, orgId?: string) {
   return toActionResult(async () => {
     await inWorkspace(orgId, async (a) => {

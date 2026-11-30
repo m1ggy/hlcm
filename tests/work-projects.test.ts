@@ -11,6 +11,7 @@ import {
   createTask,
   declineRequest,
   moveTask,
+  nudgeTask,
   requestTask,
   setAssignees,
   updateProject,
@@ -226,6 +227,38 @@ describe("staff and their own projects", () => {
       const theirs = await createProject(manager, { name: "Manager's plan" });
       await expect(updateProject(va, theirs.id, { name: "Hijacked" })).rejects.toThrow(/someone else created/);
       expect((await updateProject(manager, mine.id, { status: "ON_HOLD" })).status).toBe("ON_HOLD");
+    });
+  });
+});
+
+describe("nudging a quiet task", () => {
+  it("a manager nudges the people on it; staff can't; once per 4 hours; open tasks with someone on them only", async () => {
+    await inClient(async () => {
+      const project = await createProject(manager, { name: "Nudges" });
+      const { task } = await createTask(manager, { projectId: project.id, title: "Send the forms" });
+
+      await expect(nudgeTask(manager, task.id)).rejects.toThrow(/no one to nudge/);
+      await setAssignees(manager, task.id, [va.userId, manager.userId]);
+      await expect(nudgeTask(va, task.id)).rejects.toThrow(/Only managers/);
+
+      const { notifications, nudged } = await nudgeTask(manager, task.id, { note: "Any update?" });
+      // Never the manager themselves.
+      expect(notifications.map((n) => n.userId)).toEqual([va.userId]);
+      expect(notifications[0]).toMatchObject({ type: "WORK_TASK_NUDGED", entityType: "WorkTask", entityId: task.id });
+      expect(notifications[0].message).toMatch(/nudged you about "Send the forms" in Nudges: Any update\?/);
+      expect(nudged).toEqual(["Val VA"]);
+
+      // On the task's activity, for the team only.
+      const activity = await tenantDb(CLIENT.id).workTaskActivity.findFirstOrThrow({ where: { taskId: task.id, kind: "NUDGED" } });
+      expect(activity).toMatchObject({ actorId: manager.userId, clientVisible: false, to: 'Val VA: "Any update?"' });
+
+      await expect(nudgeTask(manager, task.id)).rejects.toThrow(/Already nudged/);
+      await tenantDb(CLIENT.id).workTaskActivity.update({ where: { id: activity.id }, data: { occurredAt: new Date(Date.now() - 5 * 60 * 60 * 1000) } });
+      expect((await nudgeTask(manager, task.id)).notifications).toHaveLength(1);
+
+      await updateTask(manager, task.id, { status: "DONE" });
+      await tenantDb(CLIENT.id).workTaskActivity.updateMany({ where: { taskId: task.id, kind: "NUDGED" }, data: { occurredAt: new Date(Date.now() - 5 * 60 * 60 * 1000) } });
+      await expect(nudgeTask(manager, task.id)).rejects.toThrow(/already finished/);
     });
   });
 });

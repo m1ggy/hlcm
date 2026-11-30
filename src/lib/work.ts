@@ -185,6 +185,8 @@ export function describeActivity(a: { kind: string; from: string | null; to: str
       return "accepted the request";
     case "REPORTED":
       return `reported: ${a.to ?? ""}`;
+    case "NUDGED":
+      return `nudged ${a.to ?? "the people on it"}`;
     default:
       return "updated the task";
   }

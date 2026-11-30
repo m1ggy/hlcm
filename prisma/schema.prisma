@@ -443,6 +443,8 @@ enum NotificationType {
   FORM_SUBMITTED
   // A workspace task was marked Urgent (docs/crm-requests-phase2.md).
   WORK_TASK_URGENT
+  // A manager nudged the people on a task that's gone quiet.
+  WORK_TASK_NUDGED
 }
 
 enum InvoiceStatus {
@@ -3081,6 +3083,8 @@ enum WorkActivityKind {
   REPORTED
   // A manager accepted a client's request (Phase 5 approval queue).
   APPROVED
+  // A manager nudged the people on it (to = who, and the note if any). Team only.
+  NUDGED
 }
 
 // How a task comes back once it's done (Phase 5): finishing it creates the next one.
