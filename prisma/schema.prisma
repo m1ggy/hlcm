@@ -509,6 +509,9 @@ model User {
   // with a phone; they can turn it off on Account, or an admin on Edit user.
   // A linked account reads its home account's setting and number.
   smsUrgentAlerts           Boolean      @default(true)
+  // Texted when an action-needed notification (an assignment, a mention, a
+  // review request...) has sat unread for a few hours. Opt-in.
+  smsUnreadAlerts           Boolean      @default(false)
   smsOptedOutAt             DateTime?
   smsLogs                   SmsLog[]
   // Developer-only switch (Admin > Users > Logins): when on, sign-in from a
@@ -2342,8 +2345,15 @@ model Notification {
   entityId       String
   read           Boolean          @default(false)
   createdAt      DateTime         @default(now())
+  // FYI notifications (src/lib/notification-tiers.ts) aren't emailed one by
+  // one: still unread at the evening digest, they go out in it and this is set.
+  digestedAt     DateTime?
+  // Action-needed notifications still unread a few hours on get one reminder
+  // (email, plus a text for those who opted in); this marks it sent.
+  escalatedAt    DateTime?
 
   @@index([userId, read])
+  @@index([read, createdAt])
   @@index([organizationId])
   @@map("notifications")
 }

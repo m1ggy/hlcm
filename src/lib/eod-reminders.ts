@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { getOrgBySlug } from "@/lib/tenant";
 import { renderEmailLayout, getEmailBranding, sendEmail } from "@/lib/email";
+import { notificationLink } from "@/lib/notifications";
 import { DEFAULT_TIMEZONE, dayRangeToInstants } from "@/lib/time-entries";
 import { canManageEods, eodRequiredFor, eodToday } from "@/lib/eod";
 import type { $Enums } from "@/generated/prisma/client";
@@ -18,10 +19,10 @@ function localHour(timeZone: string, now: Date) {
   return Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(now));
 }
 
-async function remind(user: { id: string; email: string | null; emailNotificationsEnabled: boolean }, type: $Enums.NotificationType, entityType: string, day: string, message: string, path: string) {
+async function remind(user: { id: string; email: string | null; emailNotificationsEnabled: boolean }, type: $Enums.NotificationType, entityType: string, day: string, message: string) {
   const sent = await db.notification.findFirst({ where: { userId: user.id, type, entityType, entityId: day }, select: { id: true } });
   if (sent) return false;
-  await db.notification.create({ data: { userId: user.id, type, message, entityType, entityId: day } });
+  const created = await db.notification.create({ data: { userId: user.id, type, message, entityType, entityId: day }, select: { id: true } });
   if (!user.emailNotificationsEnabled) return true;
   try {
     const { appUrl, brand } = await getEmailBranding();
@@ -32,7 +33,7 @@ async function remind(user: { id: string; email: string | null; emailNotificatio
         heading: type === "EOD_REMINDER" ? "End-of-day report" : "Missing end-of-day reports",
         bodyHtml: `<p style="margin:0">${message}</p>`,
         ctaLabel: `Open in ${brand}`,
-        ctaUrl: `${appUrl}${path}`,
+        ctaUrl: notificationLink(appUrl, created.id),
         preheader: message,
         appUrl,
         brand,
@@ -71,7 +72,7 @@ export async function runEodReminders(orgSlug: string, now = new Date()) {
     if (day === orgDay) missing.push(p.name);
     if (localHour(tz, now) < EOD_REMINDER_HOUR) continue;
     const message = report ? "Your end-of-day report is still a draft — finish and submit it" : "Don't forget your end-of-day report";
-    if (await remind(p, "EOD_REMINDER", "Eod", day, message, `/eod?date=${day}`)) reminded++;
+    if (await remind(p, "EOD_REMINDER", "Eod", day, message)) reminded++;
   }
 
   let managers = 0;
@@ -79,7 +80,7 @@ export async function runEodReminders(orgSlug: string, now = new Date()) {
     const names = missing.sort((a, b) => a.localeCompare(b));
     const message = `${names.length} ${names.length === 1 ? "person hasn't" : "people haven't"} submitted today's end-of-day report: ${names.join(", ")}`;
     for (const m of people.filter((p) => canManageEods(p.role) && p.role !== "DEVELOPER")) {
-      if (await remind(m, "EOD_REMINDER", "EodTeam", orgDay, message, `/eod/team?date=${orgDay}`)) managers++;
+      if (await remind(m, "EOD_REMINDER", "EodTeam", orgDay, message)) managers++;
     }
   }
   return { reminded, managers };

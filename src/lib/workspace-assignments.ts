@@ -515,6 +515,6 @@ export async function homeTextSettings(homeUserIds: string[]) {
   if (homeUserIds.length === 0) return [];
   return prisma.user.findMany({
     where: { id: { in: homeUserIds }, active: true },
-    select: { id: true, phone: true, smsUrgentAlerts: true, smsOptedOutAt: true },
+    select: { id: true, phone: true, smsUrgentAlerts: true, smsUnreadAlerts: true, smsOptedOutAt: true },
   });
 }

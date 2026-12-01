@@ -16,6 +16,7 @@
 // Meant to be invoked every few minutes — see src/instrumentation.ts.
 import { db, currentOrganization } from "@/lib/db";
 import { sendEmail, renderEmailLayout, getEmailBranding } from "@/lib/email";
+import { notificationLink } from "@/lib/notifications";
 import { isTeamsConfigured, postTeamsMessage } from "@/lib/teams";
 import { isTwilioConfigured, sendSms, placeCall } from "@/lib/twilio";
 import type { $Enums, Lead, User } from "@/generated/prisma/client";
@@ -63,8 +64,9 @@ async function notifyAssignee(lead: LeadWithAssignee, label: string) {
   if (!lead.assignedToId || !lead.assignedTo) return; // nothing to notify — no owner set
   const message = `Meeting with ${lead.inviteeName} in ${label}`;
 
-  await db.notification.create({
+  const created = await db.notification.create({
     data: { userId: lead.assignedToId, type: "MEETING_REMINDER", message, entityType: "Lead", entityId: lead.id },
+    select: { id: true },
   });
 
   if (!lead.assignedTo.emailNotificationsEnabled) return;
@@ -77,7 +79,7 @@ async function notifyAssignee(lead: LeadWithAssignee, label: string) {
         heading: "Meeting reminder",
         bodyHtml: `<p style="margin:0">${message}</p>`,
         ctaLabel: `View in ${brand}`,
-        ctaUrl: `${appUrl}/leads`,
+        ctaUrl: notificationLink(appUrl, created.id),
         preheader: message,
         appUrl,
         brand,

@@ -16,7 +16,7 @@ export async function getAccount() {
   const [user, workspaceTimezone] = await Promise.all([
     db.user.findUniqueOrThrow({
       where: { id: session.user.id },
-      select: { id: true, name: true, email: true, mfaEnabled: true, emailNotificationsEnabled: true, timezone: true, phone: true, smsFormAlerts: true, smsDailyUpdates: true, smsUrgentAlerts: true, smsOptedOutAt: true },
+      select: { id: true, name: true, email: true, mfaEnabled: true, emailNotificationsEnabled: true, timezone: true, phone: true, smsFormAlerts: true, smsDailyUpdates: true, smsUrgentAlerts: true, smsUnreadAlerts: true, smsOptedOutAt: true },
     }),
     currentWorkspaceTimezone(),
   ]);
@@ -163,8 +163,8 @@ export async function disableMfa() {
  * on themselves. Turning it on again clears an earlier STOP on our side
  * (they may also need to text START to the number).
  */
-export type TextAlertKind = "forms" | "daily" | "urgent";
-const TEXT_ALERT_FIELDS = { forms: "smsFormAlerts", daily: "smsDailyUpdates", urgent: "smsUrgentAlerts" } as const;
+export type TextAlertKind = "forms" | "daily" | "urgent" | "unread";
+const TEXT_ALERT_FIELDS = { forms: "smsFormAlerts", daily: "smsDailyUpdates", urgent: "smsUrgentAlerts", unread: "smsUnreadAlerts" } as const;
 
 /**
  * Your mobile number and your text opt-ins: new form submissions (team), the
@@ -176,7 +176,7 @@ export async function updateTextAlerts(input: { phone: string; alerts: Partial<R
     const session = await requireSession();
     const phone = input.phone.trim() ? normalizePhone(input.phone) : null;
     if (input.phone.trim() && !phone) throw new UserFacingError("Enter a valid mobile number, like (555) 123-4567");
-    if ((input.alerts.forms || input.alerts.daily) && !phone) throw new UserFacingError("Add your mobile number to get texts");
+    if ((input.alerts.forms || input.alerts.daily || input.alerts.unread) && !phone) throw new UserFacingError("Add your mobile number to get texts");
     const changes = (Object.keys(TEXT_ALERT_FIELDS) as TextAlertKind[]).flatMap((kind) =>
       input.alerts[kind] === undefined ? [] : [{ field: TEXT_ALERT_FIELDS[kind], value: input.alerts[kind] as boolean }]
     );

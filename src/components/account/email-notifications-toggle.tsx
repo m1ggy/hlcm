@@ -32,7 +32,7 @@ export function EmailNotificationsToggle({ initialEnabled }: { initialEnabled: b
         disabled={isPending}
       />
       <Label htmlFor="email-notifications" className="text-sm font-normal">
-        Email me about status changes, task assignments, and shared applications
+        Email me: things that need me right away, everything else in one email at 5 pm
       </Label>
     </div>
   );

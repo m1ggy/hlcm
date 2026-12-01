@@ -21,6 +21,10 @@ const COPY = {
     label: "Text me when a task is marked urgent",
     hint: "For tasks you're on (or any task, if you manage the workspace), with a link to the task.",
   },
+  unread: {
+    label: "Text me when something that needs me sits unread",
+    hint: "An assignment, mention or review request you haven't opened after 4 hours (during the day). One text, with a link.",
+  },
 } as const;
 
 /** Account → Notifications: your mobile number and your text opt-ins. */

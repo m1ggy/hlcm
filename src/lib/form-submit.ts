@@ -143,7 +143,8 @@ export async function alertForSubmission(submissionId: string) {
       }),
     });
   for (const u of users) {
-    await db.notification.create({ data: { userId: u.id, type: "FORM_SUBMITTED", message, entityType: "FormSubmission", entityId: submission.id } });
+    // Already emailed just below (the form's own alert), so it's left out of the evening digest.
+    await db.notification.create({ data: { userId: u.id, type: "FORM_SUBMITTED", message, entityType: "FormSubmission", entityId: submission.id, digestedAt: new Date() } });
     result.notified.push(u.id);
     const email = u.email;
     if (u.emailNotificationsEnabled && email) await staffEmail(email).then(() => result.emailed.push(email), (e) => console.error("form alert email failed:", e));

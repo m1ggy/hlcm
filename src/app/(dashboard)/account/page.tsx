@@ -6,6 +6,7 @@ import { MfaSection } from "@/components/account/mfa-section";
 import { EmailNotificationsToggle } from "@/components/account/email-notifications-toggle";
 import { TimezoneSection } from "@/components/account/timezone-section";
 import { TextAlertsSection } from "@/components/account/text-alerts-section";
+import { BrowserAlertsSetting } from "@/components/account/browser-alerts-setting";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 export default async function AccountPage() {
@@ -24,6 +25,7 @@ export default async function AccountPage() {
           ...(org.kind !== "TASKS" ? [{ kind: "forms" as const, enabled: account.smsFormAlerts }] : []),
           ...(org.kind === "TASKS" && org.workDailyText ? [{ kind: "daily" as const, enabled: account.smsDailyUpdates }] : []),
           { kind: "urgent" as const, enabled: account.smsUrgentAlerts },
+          { kind: "unread" as const, enabled: account.smsUnreadAlerts },
         ];
 
   return (
@@ -58,6 +60,9 @@ export default async function AccountPage() {
         </CardHeader>
         <CardContent>
           <EmailNotificationsToggle initialEnabled={account.emailNotificationsEnabled} />
+          <div className="mt-5 border-t pt-5">
+            <BrowserAlertsSetting />
+          </div>
           {texts.length > 0 && (
             <div className="mt-5 border-t pt-5">
               <TextAlertsSection options={texts} phone={account.phone} optedOut={Boolean(account.smsOptedOutAt)} />

@@ -86,6 +86,22 @@ async function tickEodReminders() {
   }
 }
 
+// Notification follow-ups (src/lib/notification-followups.ts): the 5 pm digest
+// of unread FYI notifications and the one reminder for action-needed ones
+// left unread. Each notification row marks itself sent, so hourly is fine.
+async function tickNotificationFollowups() {
+  const { sendNotificationDigests, sendUnreadReminders } = await import("@/lib/notification-followups");
+  const { forEachActiveOrg } = await import("@/lib/db");
+  try {
+    await forEachActiveOrg("Notification follow-ups", async (org) => {
+      await sendUnreadReminders(org.slug);
+      await sendNotificationDigests(org.slug);
+    });
+  } catch (error) {
+    console.error("Notification follow-up run failed:", error);
+  }
+}
+
 // Closes desktop-tracker sessions whose app stopped heartbeating (see
 // src/lib/agent-heartbeat.ts). Every 2 minutes, so a session ends at most
 // ~17 minutes after the app went silent, clocked out at its last heartbeat.
@@ -129,6 +145,7 @@ export function register() {
   setInterval(tickMeetingReminders, 5 * 60 * 1000);
   setInterval(tickWorkSummaries, 60 * 60 * 1000);
   setInterval(tickEodReminders, 60 * 60 * 1000);
+  setInterval(tickNotificationFollowups, 60 * 60 * 1000);
   setInterval(tickAgentHeartbeats, 2 * 60 * 1000);
   setInterval(maybePurgeActivity, 60 * 60 * 1000);
 }

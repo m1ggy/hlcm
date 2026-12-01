@@ -18,6 +18,7 @@ import { Tracker } from "./tracker";
 import { BreakReturnWatch, longBreakDue } from "./idle";
 import { serverNow, serverOffset } from "./clock";
 import { trayIcon, type IconState } from "./icon";
+import { AlertInbox, type Alert } from "./alerts";
 import { Updater } from "./updater";
 import { CONNECT_SCHEME, connectLinkInArgs, isBreakLink, parseConnectLink, workspaceLabel, workspaceUrl } from "./workspace";
 import { clearAuth, rootDomain, loadAuth, loadSettings, log, queueKey, saveAuth, saveSettings } from "./store";
@@ -52,6 +53,7 @@ let updater: Updater;
 let mfaChallenge: { serverUrl: string; challenge: string } | null = null;
 let pendingAutoOut: number | null = null;
 const breakWatch = new BreakReturnWatch();
+const alertInbox = new AlertInbox();
 /**
  * The end-break prompt, while it's up: why it was shown ("back" from being
  * away, a "long" break, or the web page's "link") and when the person was
@@ -311,6 +313,35 @@ function notify(body: string) {
   if (Notification.isSupported()) new Notification({ title: "Carenela", body, silent: true }).show();
 }
 
+function sameOrigin(url: string, serverUrl: string) {
+  try {
+    return new URL(url).origin === new URL(serverUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Unread action-needed notifications from the web app (an assignment, a
+ * mention...), each shown once. Clicking opens it in the browser, which
+ * marks it read. Not silent: these are the ones worth a sound.
+ */
+function showAlerts(alerts: Alert[] | undefined) {
+  const popup = alertInbox.take(alerts);
+  if (!popup || !Notification.isSupported() || !api) return;
+  const serverUrl = api.serverUrl;
+  const n =
+    popup.kind === "one"
+      ? new Notification({ title: popup.alert.title, body: popup.alert.message })
+      : new Notification({ title: "Carenela", body: `${popup.count} things are waiting on you` });
+  const url = popup.kind === "one" ? popup.alert.url : serverUrl;
+  // Only ever a page on the workspace this app is signed in to.
+  n.on("click", () => {
+    if (sameOrigin(url, serverUrl)) void shell.openExternal(url);
+  });
+  n.show();
+}
+
 /** The server's word on the clock. Tracking starts/stops to match it. */
 function applyClockState(state: ClockState) {
   const wasTracking = tracker.tracking;
@@ -364,7 +395,7 @@ async function loadMe() {
 async function heartbeat() {
   if (!api) return;
   try {
-    const state = await api.request<ClockState>("/heartbeat", { method: "POST" });
+    const state = await api.request<ClockState & { alerts?: Alert[] }>("/heartbeat", { method: "POST" });
     const cameBack = !online;
     online = true;
     if (cameBack) {
@@ -373,6 +404,7 @@ async function heartbeat() {
     }
     if (me) applyClockState(state);
     else await loadMe();
+    showAlerts(state.alerts);
   } catch (error) {
     handleError(error, "heartbeat");
   }
@@ -517,6 +549,7 @@ async function dropSignIn(message: string | null) {
   await clearAuth();
   api = null;
   me = null;
+  alertInbox.clear();
   lastError = message;
   closeWindow("panel");
   closeWindow("consent");
