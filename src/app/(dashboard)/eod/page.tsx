@@ -3,8 +3,8 @@ import { redirect } from "next/navigation";
 import { ChevronLeft, ChevronRight, MessageSquare, Users } from "lucide-react";
 import { currentOrganization } from "@/lib/db";
 import { eodActor } from "@/lib/eod-session";
-import { canManageEods, canWriteEod, eodToday, getReportFor, listMyReports } from "@/lib/eod";
-import { loadReportData } from "@/lib/eod-view";
+import { canManageEods, canWriteEod, captureDay, eodToday, getReportFor, listMyReports } from "@/lib/eod";
+import { capturedRows, loadReportData } from "@/lib/eod-view";
 import { listMyTaskOptions } from "@/lib/actions/tasks";
 import { listLinkableCorrespondence } from "@/lib/correspondence";
 import { workTaskOptions } from "@/lib/work-everywhere";
@@ -13,10 +13,11 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { EodEditor } from "@/components/eod/eod-editor";
 import { EodReportView } from "@/components/eod/eod-report-view";
-import { StartDayButton, DateJump } from "@/components/eod/eod-controls";
+import { DateJump } from "@/components/eod/eod-controls";
 
-// My end-of-day report (docs/client-portal-eod-plan.md, Phase C): today's,
-// or any earlier day's with ?date=.
+// My end-of-day report (docs/client-portal-eod-plan.md, Phase C; one box since
+// docs/eod-consolidation-plan.md): today's, or any earlier day's with ?date=.
+// Today opens straight to the editor; the first save starts the report.
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const shift = (day: string, n: number) => {
@@ -77,32 +78,22 @@ export default async function EodPage({ searchParams }: { searchParams: Promise<
           </div>
         </div>
 
-        {!report ? (
-          isToday ? (
-            <section className="flex flex-col items-start gap-3 rounded-xl border border-dashed p-6">
-              <h2 className="font-heading text-lg font-semibold">Start your day</h2>
-              <p className="max-w-xl text-sm text-muted-foreground">
-                Starts today&apos;s report with your open tasks and anything you&apos;ve timed today. Jot down what you did as you go, then submit it
-                before you clock out.
-              </p>
-              <StartDayButton />
-            </section>
-          ) : (
-            <p className="rounded-xl border border-dashed p-6 text-sm text-muted-foreground">No report for this day.</p>
-          )
-        ) : report.status === "DRAFT" ? (
+        {report?.status === "SUBMITTED" ? (
+          <EodReportView report={await loadReportData(report)} canReopen={isToday || manager} showAuthor={false} />
+        ) : report || isToday ? (
           <EodEditor
-            key={report.id}
-            report={await loadReportData(report)}
+            key={day}
+            report={report ? await loadReportData(report) : null}
+            captured={await capturedRows(await captureDay(actor, day))}
             tasks={tasks}
             workTasks={await workTaskOptions(actor.userId)}
             linkable={await listLinkableCorrespondence(
               actor,
-              [...new Set([...report.items.map((i) => i.taskId), ...tasks.map((t) => t.id)].filter((id): id is string => Boolean(id)))]
+              [...new Set([...(report?.items ?? []).map((i) => i.taskId), ...tasks.map((t) => t.id)].filter((id): id is string => Boolean(id)))]
             )}
           />
         ) : (
-          <EodReportView report={await loadReportData(report)} canReopen={isToday || manager} showAuthor={false} />
+          <p className="rounded-xl border border-dashed p-6 text-sm text-muted-foreground">No report for this day.</p>
         )}
       </div>
 

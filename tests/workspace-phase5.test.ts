@@ -141,10 +141,11 @@ describe("work across workspaces", () => {
     const now = new Date();
     await inHome(async () => {
       const report = await startDay(actor, now);
-      const line = report.items.find((i) => i.workTaskId === taskId)!;
+      const added = await saveDraft(actor, report.id, { items: [{ work: { orgId: CLIENT.id, taskId } }] });
+      const line = added.items.find((i) => i.workTaskId === taskId)!;
       expect(line).toMatchObject({ workOrgId: CLIENT.id, workspaceName: "P5 Client", title: "Chase missing receipts", workStatusBefore: "TODO", clientVisible: true });
       await saveDraft(actor, report.id, {
-        items: report.items.map((i) => (i.id === line.id ? { id: i.id, workDone: "Got 12 of the 15 receipts", workStatusAfter: "IN_PROGRESS", clientVisible: true } : { id: i.id })),
+        items: [{ id: line.id, workDone: "Got 12 of the 15 receipts", workStatusAfter: "IN_PROGRESS", clientVisible: true }],
       });
       await submitReport(actor, report.id, now);
     });

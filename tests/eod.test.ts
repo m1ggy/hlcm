@@ -10,7 +10,7 @@ vi.mock("@/lib/email", () => ({
 import { systemPrisma as prisma } from "@/lib/prisma";
 import { runAsTenant, tenantDb } from "@/lib/db";
 import { forgetOrg } from "@/lib/tenant";
-import { addReportComment, eodRequiredFor, reopenReport, saveDraft, startDay, submitReport, teamDay, type EodActor } from "@/lib/eod";
+import { addReportComment, captureDay, eodRequiredFor, reopenReport, reportsForExport, saveDraft, startDay, submitReport, teamDay, type EodActor } from "@/lib/eod";
 import { runEodReminders } from "@/lib/eod-reminders";
 
 // End-of-day reports (docs/client-portal-eod-plan.md, Phase C).
@@ -57,14 +57,26 @@ afterAll(async () => {
 });
 
 describe("starting the day", () => {
-  it("pre-fills timed tasks first, then open assigned tasks by due date", async () => {
+  it("starts an empty report and captures what was timed or moved today", async () => {
     const report = await inOrg(() => startDay(va, MORNING));
     expect(report.reportDate.toISOString().slice(0, 10)).toBe(DAY);
-    expect(report.items.map((i) => i.title)).toEqual(["Help Oz with intake", "File the renewal", "Call the agency"]);
-    expect(report.items[0].minutes).toBe(45);
-    expect(report.items.every((i) => i.statusBefore === "NOT_STARTED" && i.clientVisible === false)).toBe(true);
+    expect(report.items).toEqual([]);
     // Starting again returns the same report.
     expect((await inOrg(() => startDay(va, MORNING))).id).toBe(report.id);
+
+    // Val moved "Call the agency" on the task itself this morning.
+    await tenantDb(ORG.id).auditLog.create({
+      data: { entityType: "Task", entityId: tasks.open, field: "status", action: "update", actorId: va.userId, oldValue: "NOT_STARTED", newValue: "IN_PROGRESS", createdAt: new Date("2026-11-04T09:00:00Z") },
+    });
+    await tenantDb(ORG.id).task.update({ where: { id: tasks.open }, data: { status: "IN_PROGRESS" } });
+    const captured = await inOrg(() => captureDay(va, DAY, MORNING));
+    expect(captured).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "task", title: "Help Oz with intake", minutes: 45, statusAfter: null }),
+        expect.objectContaining({ kind: "task", title: "Call the agency", minutes: null, statusBefore: "NOT_STARTED", statusAfter: "IN_PROGRESS" }),
+      ])
+    );
+    expect(captured).toHaveLength(2);
   });
 
   it("is only for roles that write them", async () => {
@@ -77,23 +89,20 @@ describe("starting the day", () => {
 });
 
 describe("writing and submitting", () => {
-  it("saves lines, applies status changes on submit and drops untouched lines", async () => {
+  it("saves lines, applies status changes on submit, saves captures as lines and drops empty ones", async () => {
     await inOrg(async () => {
       const report = await startDay(va, MORNING);
-      const [timed, due, open] = report.items;
       await expect(saveDraft(other, report.id, { items: [] })).rejects.toThrow(/not found/);
-      await expect(saveDraft(va, report.id, { items: [{ taskId: tasks.done }, ...report.items] })).resolves.toBeTruthy(); // own (assigned) task: fine
       const saved = await saveDraft(va, report.id, {
         summary: "Good day",
         blockers: "  ",
         items: [
-          { id: due.id, workDone: "Sent the renewal packet", statusAfter: "COMPLETED", minutes: 30 },
-          { id: timed.id, workDone: "Walked Oz through intake" },
-          { id: open.id, workDone: "" },
+          { taskId: tasks.due, workDone: "Sent the renewal packet", statusAfter: "COMPLETED", minutes: 30 },
+          { taskId: tasks.done, workDone: "" },
           { title: "Team meeting", workDone: "Weekly sync", minutes: 60 },
         ],
       });
-      expect(saved.items.map((i) => i.title)).toEqual(["File the renewal", "Help Oz with intake", "Call the agency", "Team meeting"]);
+      expect(saved.items.map((i) => i.title)).toEqual(["File the renewal", "Old finished task", "Team meeting"]);
       expect(saved.blockers).toBeNull();
 
       await submitReport(va, report.id, EVENING).then(({ notifications }) => {
@@ -101,7 +110,11 @@ describe("writing and submitting", () => {
       });
       const after = await tenantDb(ORG.id).eodReport.findUniqueOrThrow({ where: { id: report.id }, include: { items: true } });
       expect(after.status).toBe("SUBMITTED");
-      expect(after.items.map((i) => i.title).sort()).toEqual(["File the renewal", "Help Oz with intake", "Team meeting"]); // "Call the agency" was untouched
+      // "Old finished task" said nothing; the timed task and the status moved on
+      // the task itself were captured.
+      expect(after.items.map((i) => i.title).sort()).toEqual(["Call the agency", "File the renewal", "Help Oz with intake", "Team meeting"]);
+      expect(after.items.find((i) => i.title === "Help Oz with intake")).toMatchObject({ minutes: 45, workDone: "" });
+      expect(after.items.find((i) => i.title === "Call the agency")).toMatchObject({ statusBefore: "NOT_STARTED", statusAfter: "IN_PROGRESS" });
       expect((await tenantDb(ORG.id).task.findUniqueOrThrow({ where: { id: tasks.due } })).status).toBe("COMPLETED");
       const audit = await tenantDb(ORG.id).auditLog.findFirst({ where: { entityType: "Task", entityId: tasks.due, field: "status" } });
       expect(audit).toMatchObject({ actorId: va.userId, oldValue: "NOT_STARTED", newValue: "COMPLETED" });
@@ -109,11 +122,28 @@ describe("writing and submitting", () => {
     });
   });
 
-  it("asks for what was done on a line whose status changed", async () => {
+  it("partial saves leave lines the page hasn't seen", async () => {
     await inOrg(async () => {
       const report = await startDay(other, MORNING);
-      await saveDraft(other, report.id, { items: [{ taskId: tasks.timed, statusAfter: "IN_PROGRESS", workDone: "" }] });
-      await expect(submitReport(other, report.id, EVENING)).rejects.toThrow(/Say what you did on "Help Oz with intake"/);
+      const first = await saveDraft(other, report.id, { items: [{ title: "Inbox", workDone: "Cleared it" }] });
+      // Something else adds a line (an update on a task), then the page saves what it has.
+      const added = await tenantDb(ORG.id).eodReportItem.create({ data: { reportId: report.id, title: "From a task update", workDone: "Did a thing", fromTaskUpdate: true } });
+      const saved = await saveDraft(other, report.id, { partial: true, summary: "Quiet day", items: [{ id: first.items[0].id, title: "Inbox", workDone: "Cleared it all" }] });
+      expect(saved.items.map((i) => [i.title, i.workDone])).toEqual(expect.arrayContaining([["Inbox", "Cleared it all"], ["From a task update", "Did a thing"]]));
+      expect((await saveDraft(other, report.id, { partial: true, items: [], removeIds: [added.id] })).items.map((i) => i.title)).toEqual(["Inbox"]);
+    });
+  });
+
+  it("a report can be just the main box", async () => {
+    await inOrg(async () => {
+      const day = "2026-11-03";
+      const report = await tenantDb(ORG.id).eodReport.create({ data: { userId: manager.userId, reportDate: new Date(`${day}T00:00:00Z`) } });
+      await expect(submitReport(manager, report.id, new Date("2026-11-03T20:00:00Z"))).rejects.toThrow(/Write what you did/);
+      await saveDraft(manager, report.id, { partial: true, summary: "Reviewed   all the\nintake files", items: [] });
+      await submitReport(manager, report.id, new Date("2026-11-03T20:00:00Z"));
+      const row = (await teamDay(day)).find((r) => r.userId === manager.userId)!;
+      expect(row.report).toMatchObject({ lines: 0, preview: "Reviewed all the intake files" });
+      expect((await reportsForExport(day, day)).map((r) => [r.user.name, r.summary])).toEqual([["Mo Manager", "Reviewed   all the\nintake files"]]);
     });
   });
 

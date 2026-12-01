@@ -8,6 +8,7 @@ import { toActionResult } from "@/lib/action-result";
 import { notify } from "@/lib/notifications";
 import { UserFacingError } from "@/lib/user-facing-error";
 import * as eod from "@/lib/eod";
+import { loadReportData } from "@/lib/eod-view";
 
 // End-of-day reports (docs/client-portal-eod-plan.md, Phase C): the session
 // and timezone around src/lib/eod.ts, plus notifications and page refreshes.
@@ -22,20 +23,18 @@ function refresh(reportId?: string) {
   if (reportId) revalidatePath(`/eod/r/${reportId}`);
 }
 
-export async function startDayAction() {
+/**
+ * Autosave. With no report yet (the page opens straight to the editor), the
+ * first save starts today's. Partial saves only (EodDraftInput.partial), and
+ * every line comes back so the page picks up ones added meanwhile.
+ */
+export async function saveEodDraftAction(reportId: string | null, input: eod.EodDraftInput) {
   return toActionResult(async () => {
-    const report = await eod.startDay(await eodActor());
-    refresh(report.id);
-    return { id: report.id };
-  });
-}
-
-export async function saveEodDraftAction(reportId: string, input: eod.EodDraftInput) {
-  return toActionResult(async () => {
-    const report = await eod.saveDraft(await eodActor(), reportId, input);
-    return {
-      items: report.items.map((i) => ({ id: i.id, taskId: i.taskId, clientId: i.clientId, statusBefore: i.statusBefore, workStatusBefore: i.workStatusBefore })),
-    };
+    const actor = await eodActor();
+    const id = reportId ?? (await eod.startDay(actor)).id;
+    const report = await eod.saveDraft(actor, id, { ...input, partial: true });
+    if (!reportId) refresh(id);
+    return { reportId: id, lines: (await loadReportData(report)).items };
   });
 }
 

@@ -79,16 +79,14 @@ export function TimeClockWidget({
     };
   }, [anchor]);
 
-  // End-of-day report prompts (docs/client-portal-eod-plan.md, decided D3):
-  // offered at clock-in and clock-out, never in the way of clocking.
+  // End-of-day report prompt (docs/client-portal-eod-plan.md, decided D3):
+  // offered at clock-out, never in the way of clocking. Nothing at clock-in:
+  // the report has no start step any more (docs/eod-consolidation-plan.md).
   const router = useRouter();
   async function eodPrompt(moment: "in" | "out", message: string) {
-    if (isCaregiver) return toast.success(message);
+    if (isCaregiver || moment === "in") return toast.success(message);
     const status = await myEodStatusToday().catch(() => "NOT_USED" as const);
-    if (moment === "in" && status === "NONE") {
-      return toast.success(message, { action: { label: "Start your EOD", onClick: () => router.push("/eod") } });
-    }
-    if (moment === "out" && (status === "NONE" || status === "DRAFT")) {
+    if (status === "NONE" || status === "DRAFT") {
       return toast.success(`${message} — don't forget your end-of-day report`, {
         action: { label: "Write it", onClick: () => router.push("/eod") },
         duration: 10_000,

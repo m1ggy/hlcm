@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
-import type { EodReportFull } from "@/lib/eod";
-import type { EodReportData } from "@/components/eod/eod-types";
+import type { Capture, EodReportFull } from "@/lib/eod";
+import type { CapturedRow, EodReportData } from "@/components/eod/eod-types";
 import type { TaskStatusValue } from "@/lib/task-status";
 
 /** A report as the EOD pages pass it to their client components. */
@@ -45,4 +45,24 @@ export async function loadReportData(r: EodReportFull): Promise<EodReportData> {
   const ids = [...new Set(r.items.flatMap((i) => (i.clientId ? [i.clientId] : [])))];
   const clients = ids.length ? await db.client.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
   return toReportData(r, new Map(clients.map((c) => [c.id, c.name])));
+}
+
+/** captureDay's results as the editor shows them, with client names. */
+export async function capturedRows(captures: Capture[]): Promise<CapturedRow[]> {
+  const ids = [...new Set(captures.flatMap((c) => (c.kind === "task" && c.clientId ? [c.clientId] : [])))];
+  const names = new Map((ids.length ? await db.client.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : []).map((c) => [c.id, c.name]));
+  return captures.map((c) =>
+    c.kind === "task"
+      ? { key: `t:${c.taskId}`, taskId: c.taskId, work: null, title: c.title, where: c.clientId ? (names.get(c.clientId) ?? null) : null, minutes: c.minutes, statusBefore: c.statusBefore, statusAfter: c.statusAfter }
+      : {
+          key: `w:${c.seed.orgId}:${c.seed.taskId}`,
+          taskId: null,
+          work: { orgId: c.seed.orgId, taskId: c.seed.taskId, workspaceName: c.seed.workspaceName },
+          title: c.seed.title,
+          where: c.seed.workspaceName,
+          minutes: c.seed.minutes,
+          statusBefore: null,
+          statusAfter: null,
+        }
+  );
 }

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mail = vi.hoisted(() => ({ send: vi.fn() }));
-const sms = vi.hoisted(() => ({ text: vi.fn(async (user: { id: string }) => ({ userId: user.id, ok: true })) }));
+const sms = vi.hoisted(() => ({ text: vi.fn(async (user: { id: string }, _body: string, _meta: unknown) => ({ userId: user.id, ok: true })) }));
 vi.mock("@/lib/email", () => ({
   sendEmail: mail.send,
   getEmailBranding: async () => ({ appUrl: "https://notes.example.test", brand: "Notes Co" }),

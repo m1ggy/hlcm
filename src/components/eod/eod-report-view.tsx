@@ -17,8 +17,9 @@ import type { EodReportData } from "./eod-types";
 import { CompanyRail, companiesFor, companyOf, pickCompany } from "./company-rail";
 
 // A submitted report, read-only (docs/client-portal-eod-plan.md, Phase C):
-// the lines (grouped by company, one at a time), the day's summary, and the
-// comment thread between the author and their managers.
+// what they wrote (the main box, then blockers and plan if any), the lines on
+// tasks (grouped by company, one at a time), and the comment thread between
+// the author and their managers.
 
 const time = (d: Date) => new Date(d).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
@@ -69,6 +70,17 @@ export function EodReportView({ report, canReopen, showAuthor }: { report: EodRe
         )}
       </div>
 
+      <section className="space-y-4 rounded-xl border bg-card p-5">
+        <Block label="What I did" text={report.summary} />
+        {(report.blockers || report.tomorrowPlan) && (
+          <div className="grid gap-4 border-t pt-4 md:grid-cols-2">
+            <Block label="Blockers" text={report.blockers} />
+            <Block label="Plan for tomorrow" text={report.tomorrowPlan} />
+          </div>
+        )}
+      </section>
+
+      {report.items.length > 0 && <h2 className="font-medium">On tasks</h2>}
       <div className={grouped ? "grid gap-4 md:grid-cols-[16rem_1fr]" : undefined}>
         {grouped && <CompanyRail companies={companies} selected={current} onSelect={setSelected} showWritten={false} />}
         <ol className="min-w-0 space-y-3">
@@ -132,15 +144,9 @@ export function EodReportView({ report, canReopen, showAuthor }: { report: EodRe
             </li>
           );
         })}
-        {report.items.length === 0 && <li className="text-sm text-muted-foreground">No lines.</li>}
+
         </ol>
       </div>
-
-      <section className="grid gap-4 rounded-xl border bg-card p-5 md:grid-cols-3">
-        <Block label="Summary" text={report.summary} />
-        <Block label="Blockers" text={report.blockers} />
-        <Block label="Plan for tomorrow" text={report.tomorrowPlan} />
-      </section>
 
       <Comments report={report} />
     </div>

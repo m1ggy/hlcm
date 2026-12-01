@@ -120,25 +120,23 @@ Our own internal tasks live under **Projects & tasks**, in the same Tasks group.
 
 Everyone except caregivers submits one EOD report a day, under **End of day** in our sidebar; it covers your work in our workspace and every client workspace, and you get a reminder at 6 pm if yours isn't in.
 
-**1. Start the day.** Click **Start day** on the End of day page, or the prompt when you clock in. Today's report opens with:
+**1. Write what you did in one box.** Open **End of day** and type (or paste) your day into **What did you do today?**: what you worked on, for whom, and where it stands. There's nothing to start first, and it saves itself as you type. **Blockers & plan for tomorrow** sit underneath; open them only if you have something to say.
 
-- a line for each of your open tasks, in every workspace (client tasks are marked with the workspace's name)
-- a line for anything you timed today, minutes already filled in from the timer
+![Today's end-of-day report: one box for what you did, and below it what was already captured from your tasks](/staff-guide/eod.png)
 
-![Today's end-of-day report after Start day: a line per open task with its status, What you did, Minutes and Share with the client](/staff-guide/eod.png)
+**2. Don't repeat what's already captured.** Under the box, **Already captured today** lists what the app already knows, and it all goes on the report when you submit:
 
-**2. Fill it as you go.** Lines from ticked tasks and posted updates appear on their own (see [Ticking tasks off as you go](#ticking-tasks-off-as-you-go)). You can also type straight into any line. The report saves itself as you type.
+- updates you wrote on tasks and tasks you ticked off (see [Ticking tasks off as you go](#ticking-tasks-off-as-you-go)), in every workspace
+- tasks you ran a timer on, with the time
+- tasks whose status you changed
 
-- **Move a task along on its line** (In progress, Completed, Blocked…). The change is applied to the task when you submit, and shows in the task's history, including in client workspaces.
-- **Add a task** puts another of your tasks on the report.
-- **Work not on a task** covers meetings, calls and the like.
-- **Shared or internal.** A line on a client's task can be shared with that client; it then shows on their This week page as an update from the team. An internal note never is.
+To say something about one of those tasks, click **Note** on it, or **Add a note to a task** for another of your tasks. On a client's task you can share the note with the client; it then shows on their This week page as an update from the team. Status changes happen on the task itself, not here.
 
-**3. Finish and submit.** Write a short **summary**, any **blockers**, and your **plan for tomorrow**, then click **Submit report**. Lines you left empty are dropped. Clocking out reminds you if you haven't submitted.
+**3. Submit.** Click **Submit report** before you clock out (clocking out reminds you if you haven't).
 
 **4. Fixing a submitted report.** You can reopen it until the end of that day. After that, ask a manager.
 
-**For managers: the Team tab.** On the same page, **Team** shows everyone's report for the day (submitted, drafting or missing), a comment thread on each report, who is expected to submit daily, and a spreadsheet export of a day or a week.
+**For managers: the Team tab.** On the same page, **Team** shows everyone's report for the day (submitted, drafting or missing) with the start of what they wrote, a comment thread on each report, who is expected to submit daily, and a spreadsheet export of a day or a week (what each person wrote, then their task lines).
 
 ## What the client sees
 
@@ -220,11 +218,11 @@ A client's files (**Documents** tab) and a case's files (**Files** on the applic
 
 Five habits keep the client's page and your report current with almost no end-of-day writing.
 
-1. **Morning:** clock in, click **Start day**, and open **Client work** to see what's due across all clients.
+1. **Morning:** clock in and open **Client work** to see what's due across all clients.
 2. **While working:** click **Start** on the task you're on.
 3. **Each finished task:** tick it, write one outcome line, choose shared or internal.
 4. **Progress on unfinished work:** **Post update** on the task.
-5. **Before 6 pm:** on **End of day**, add the summary, blockers and tomorrow's plan, then **Submit report**.
+5. **Before 6 pm:** on **End of day**, write what you did in the one box (what's already captured needn't be repeated), then **Submit report**.
 
 Managers also: check client **Requests**, and read the day's note on each client's **This week** before the 8 pm text goes out.
 

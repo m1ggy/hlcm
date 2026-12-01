@@ -95,6 +95,7 @@ export default async function EodTeamPage({ searchParams }: { searchParams: Prom
             <TableRow>
               <TableHead>Person</TableHead>
               <TableHead>Report</TableHead>
+              <TableHead>What they did</TableHead>
               <TableHead className="text-right">Lines</TableHead>
               <TableHead className="text-right">Time</TableHead>
               <TableHead title={zone}>Submitted ({zoneShort})</TableHead>
@@ -123,7 +124,16 @@ export default async function EodTeamPage({ searchParams }: { searchParams: Prom
                     )}
                   </span>
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{r.report?.lines ?? "—"}</TableCell>
+                <TableCell className="max-w-md text-sm whitespace-normal text-muted-foreground">
+                  {r.report?.preview ? (
+                    <Link href={`/eod/r/${r.report.id}`} className="line-clamp-2 hover:text-foreground">
+                      {r.report.preview}
+                    </Link>
+                  ) : (
+                    "—"
+                  )}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{r.report?.lines || "—"}</TableCell>
                 <TableCell className="text-right tabular-nums">{r.report?.minutes ? formatMinutes(r.report.minutes) : "—"}</TableCell>
                 <TableCell className="text-sm text-muted-foreground">
                   {r.report?.submittedAt ? r.report.submittedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: zone }) : "—"}

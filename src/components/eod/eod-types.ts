@@ -52,3 +52,23 @@ export type EodReportData = {
 export type TaskOption = { id: string; label: string; applicationName: string | null; clientId?: string | null; clientName?: string | null };
 /** One of my open tasks in a client workspace, for "Add a task". */
 export type WorkTaskOption = { orgId: string; taskId: string; title: string; workspaceName: string; projectName: string; clientVisible: boolean };
+
+/**
+ * Something the app knows they did that day and that isn't a line yet: a task
+ * they timed or whose status they changed (src/lib/eod.ts captureDay).
+ */
+export type CapturedRow = {
+  /** `t:<taskId>` or `w:<orgId>:<taskId>`, as lineKey() makes for a line on the same task. */
+  key: string;
+  taskId: string | null;
+  work: { orgId: string; taskId: string; workspaceName: string } | null;
+  title: string;
+  /** The client or client workspace it's for. */
+  where: string | null;
+  minutes: number | null;
+  statusBefore: TaskStatusValue | null;
+  statusAfter: TaskStatusValue | null;
+};
+
+export const lineKey = (l: { taskId: string | null; work: { orgId: string; taskId: string } | null }) =>
+  l.taskId ? `t:${l.taskId}` : l.work ? `w:${l.work.orgId}:${l.work.taskId}` : null;

@@ -2,19 +2,20 @@ import { db } from "@/lib/db";
 import { recordAudit, recordFieldChanges } from "@/lib/audit";
 import { UserFacingError } from "@/lib/user-facing-error";
 import { dayRangeToInstants, toDateInputValue } from "@/lib/time-entries";
-import { TASK_CLOSED_STATUSES, type TaskStatusValue } from "@/lib/task-status";
+import type { TaskStatusValue } from "@/lib/task-status";
 import type { $Enums } from "@/generated/prisma/client";
-import { applyEodLine, workTaskForLine, workTasksForDay } from "@/lib/work-everywhere";
+import { applyEodLine, workTaskForLine, workTasksForDay, type WorkLineSeed } from "@/lib/work-everywhere";
 import type { WorkTaskStatus } from "@/lib/work";
 
 // End-of-day reports (docs/client-portal-eod-plan.md, Phase C).
 //
-// One report per person per day — the day in their own timezone. "Start
-// day" makes today's draft, pre-filled with their open tasks and whatever
-// they timed today; through the day they add what they did per line; "End
-// day" submits it: status changes on lines are applied to the tasks
-// (audited), lines left empty are dropped, and the report locks. The author
-// can reopen it the same day, managers any time.
+// One report per person per day — the day in their own timezone. The page
+// is one box ("What did you do today?", stored as the summary) plus what the
+// app already captured: updates written on tasks (lines), and, worked out
+// from the day itself, tasks they timed and statuses they changed
+// (captureDay). Submitting saves those captures as lines, drops empty ones
+// and locks the report. The author can reopen it the same day, managers any
+// time (docs/eod-consolidation-plan.md).
 //
 // No Next imports here (tested directly); the actions in
 // src/lib/actions/eod.ts dispatch the notifications this returns.
@@ -50,7 +51,6 @@ export function eodToday(timeZone: string, now = new Date()) {
 }
 
 const asDate = (day: string) => new Date(`${day}T00:00:00Z`);
-const OPEN = { notIn: [...TASK_CLOSED_STATUSES] as TaskStatusValue[] };
 
 export const REPORT_INCLUDE = {
   user: { select: { id: true, name: true, email: true } },
@@ -117,96 +117,135 @@ const clientOf = (t: { application: { clientId: string } | null; clientService: 
   t.application?.clientId ?? t.clientService?.clientId ?? null;
 
 /**
- * Today's report, started now if there isn't one: a line for every task the
- * person timed today (minutes from the timer) and every open task assigned
- * to them, due soonest first.
+ * Today's report, started now if there isn't one. Empty: what they did goes in
+ * the main box, and what the app already knows is captured, not pre-filled.
  */
 export async function startDay(actor: EodActor, now = new Date()) {
   if (!canWriteEod(actor.role)) throw new UserFacingError("End-of-day reports aren't used for your role");
   const day = eodToday(actor.timeZone, now);
   const existing = await getReportFor(actor.userId, day);
   if (existing) return existing;
-
-  const range = dayRangeToInstants(day, day, actor.timeZone);
-  const [entries, assigned] = await Promise.all([
-    db.taskTimeEntry.findMany({
-      where: { userId: actor.userId, taskId: { not: null }, startedAt: { gte: range.from, lte: range.to } },
-      select: { taskId: true, startedAt: true, endedAt: true },
-    }),
-    db.task.findMany({
-      where: {
-        assignees: { some: { userId: actor.userId } },
-        parentTaskId: null,
-        archived: false,
-        status: OPEN,
-        OR: [{ applicationId: null }, { application: { active: true } }],
-      },
-      orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }],
-      select: { id: true },
-    }),
-  ]);
-  const minutes = new Map<string, number>();
-  for (const e of entries) {
-    const ms = (e.endedAt ?? now).getTime() - e.startedAt.getTime();
-    minutes.set(e.taskId!, (minutes.get(e.taskId!) ?? 0) + Math.max(0, ms));
-  }
-  const ids = [...new Set([...minutes.keys(), ...assigned.map((t) => t.id)])];
-  const tasks = await db.task.findMany({
-    where: { id: { in: ids } },
-    select: { id: true, label: true, status: true, applicationId: true, application: { select: { clientId: true } }, clientService: { select: { clientId: true } } },
-  });
-  const byId = new Map(tasks.map((t) => [t.id, t]));
-  // Tasks in the client workspaces they're assigned to (Phase 5).
-  const work = await workTasksForDay(actor.userId, day, actor.timeZone, now);
-
   try {
-    const report = await db.eodReport.create({
-      data: {
-        userId: actor.userId,
-        reportDate: asDate(day),
-        startedAt: now,
-        items: {
-          create: [
-            ...ids.flatMap((id, i) => {
-            const t = byId.get(id);
-            if (!t) return [];
-            const ms = minutes.get(id);
-            const clientId = clientOf(t);
-            return [
-              {
-                taskId: t.id,
-                title: t.label,
-                applicationId: t.applicationId,
-                clientId,
-                statusBefore: t.status,
-                statusAfter: t.status,
-                minutes: ms ? Math.round(ms / 60_000) : null,
-                clientVisible: Boolean(clientId),
-                sortOrder: i,
-              },
-            ];
-          }),
-            ...work.map((w, i) => ({
-              ...workLineData(w),
-              minutes: w.minutes,
-              sortOrder: ids.length + i,
-            })),
-          ],
-        },
-      },
-      include: REPORT_INCLUDE,
-    });
+    const report = await db.eodReport.create({ data: { userId: actor.userId, reportDate: asDate(day), startedAt: now }, include: REPORT_INCLUDE });
     await recordAudit({ entityType: "EodReport", entityId: report.id, action: "start", actorId: actor.userId, newValue: day });
     return report;
   } catch (error) {
-    // Started twice at once (two tabs): the other one won.
+    // Started twice at once (two tabs, or a task update): the other one won.
     const again = await getReportFor(actor.userId, day);
     if (again) return again;
     throw error;
   }
 }
 
-/** The columns of a line on a client-workspace task (Phase 5). */
+/** Something the person did that day that the app already knows about. */
+export type Capture =
+  | {
+      kind: "task";
+      taskId: string;
+      title: string;
+      applicationId: string | null;
+      clientId: string | null;
+      minutes: number | null;
+      /** Set when they changed the task's status that day: its status before the first change, and now. */
+      statusBefore: TaskStatusValue | null;
+      statusAfter: TaskStatusValue | null;
+    }
+  | { kind: "work"; seed: WorkLineSeed };
+
+/**
+ * What the app knows someone did on `day`: tasks they timed (minutes), tasks
+ * whose status they changed, and client-workspace tasks they timed. Read-only;
+ * shown on the editor and saved as lines on submit (materializeCaptures).
+ */
+export async function captureDay(actor: EodActor, day: string, now = new Date()): Promise<Capture[]> {
+  const range = dayRangeToInstants(day, day, actor.timeZone);
+  const [entries, changes, work] = await Promise.all([
+    db.taskTimeEntry.findMany({
+      where: { userId: actor.userId, taskId: { not: null }, startedAt: { gte: range.from, lte: range.to } },
+      select: { taskId: true, startedAt: true, endedAt: true },
+    }),
+    db.auditLog.findMany({
+      where: { entityType: "Task", field: "status", actorId: actor.userId, createdAt: { gte: range.from, lte: range.to } },
+      orderBy: { createdAt: "asc" },
+      select: { entityId: true, oldValue: true },
+    }),
+    workTasksForDay(actor.userId, day, actor.timeZone, now),
+  ]);
+  const ms = new Map<string, number>();
+  for (const e of entries) ms.set(e.taskId!, (ms.get(e.taskId!) ?? 0) + Math.max(0, (e.endedAt ?? now).getTime() - e.startedAt.getTime()));
+  const firstBefore = new Map<string, string | null>();
+  for (const c of changes) if (!firstBefore.has(c.entityId)) firstBefore.set(c.entityId, c.oldValue);
+
+  const ids = [...new Set([...ms.keys(), ...firstBefore.keys()])];
+  const tasks = ids.length
+    ? await db.task.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, label: true, status: true, applicationId: true, application: { select: { clientId: true } }, clientService: { select: { clientId: true } } },
+      })
+    : [];
+  const out: Capture[] = [];
+  for (const t of tasks) {
+    const time = ms.get(t.id);
+    const before = firstBefore.has(t.id) ? (firstBefore.get(t.id) as TaskStatusValue | null) : undefined;
+    const moved = before !== undefined && before !== t.status;
+    if (!time && !moved) continue;
+    out.push({
+      kind: "task",
+      taskId: t.id,
+      title: t.label,
+      applicationId: t.applicationId,
+      clientId: clientOf(t),
+      minutes: time ? Math.max(1, Math.round(time / 60_000)) : null,
+      statusBefore: moved ? before : null,
+      statusAfter: moved ? (t.status as TaskStatusValue) : null,
+    });
+  }
+  for (const seed of work) if (seed.minutes) out.push({ kind: "work", seed });
+  return out;
+}
+
+const captureKey = (c: Capture) => (c.kind === "task" ? `t:${c.taskId}` : `w:${c.seed.orgId}:${c.seed.taskId}`);
+const lineKey = (i: { taskId: string | null; workOrgId: string | null; workTaskId: string | null }) =>
+  i.taskId ? `t:${i.taskId}` : i.workOrgId && i.workTaskId ? `w:${i.workOrgId}:${i.workTaskId}` : null;
+
+/**
+ * Saves the day's captures on the report as lines: a new line for each one not
+ * on it yet, or the timer minutes on a line that has none. A captured status
+ * change is recorded as already made (statusAfter is the task's current status),
+ * so submitting doesn't apply or announce it again.
+ */
+async function materializeCaptures(actor: EodActor, report: { id: string; reportDate: Date; items: { id: string; taskId: string | null; workOrgId: string | null; workTaskId: string | null; minutes: number | null }[] }, now: Date) {
+  const captures = await captureDay(actor, report.reportDate.toISOString().slice(0, 10), now);
+  const lines = new Map(report.items.flatMap((i) => { const k = lineKey(i); return k ? [[k, i] as const] : []; }));
+  let order = report.items.length;
+  for (const c of captures) {
+    const minutes = c.kind === "task" ? c.minutes : c.seed.minutes;
+    const line = lines.get(captureKey(c));
+    if (line) {
+      if (line.minutes === null && minutes) await db.eodReportItem.update({ where: { id: line.id }, data: { minutes } });
+      continue;
+    }
+    if (c.kind === "task") {
+      await db.eodReportItem.create({
+        data: {
+          reportId: report.id,
+          taskId: c.taskId,
+          title: c.title,
+          applicationId: c.applicationId,
+          clientId: c.clientId,
+          statusBefore: c.statusBefore ?? c.statusAfter,
+          statusAfter: c.statusAfter,
+          minutes,
+          clientVisible: false,
+          sortOrder: order++,
+        },
+      });
+    } else {
+      await db.eodReportItem.create({ data: { reportId: report.id, ...workLineData(c.seed), minutes, clientVisible: false, sortOrder: order++ } });
+    }
+  }
+}
+
 function workLineData(w: { orgId: string; workspaceName: string; taskId: string; title: string; status: WorkTaskStatus; clientVisible: boolean }) {
   return {
     workOrgId: w.orgId,
@@ -240,6 +279,14 @@ export type EodDraftInput = {
   blockers?: string | null;
   tomorrowPlan?: string | null;
   items: EodLineInput[];
+  /**
+   * Only the lines sent are saved; others are left as they are, except
+   * `removeIds`. The editor uses this so a line added on the server meanwhile
+   * (an update written on a task) isn't dropped by a page that hasn't seen it.
+   * Without it, `items` is the whole report and missing lines are removed.
+   */
+  partial?: boolean;
+  removeIds?: string[];
 };
 
 const clean = (s: string | null | undefined) => {
@@ -299,7 +346,7 @@ export async function saveDraft(actor: EodActor, reportId: string, input: EodDra
         internalNote: clean(line.internalNote),
         minutes: checkMinutes(line.minutes),
         clientVisible: Boolean(line.clientVisible),
-        sortOrder: index,
+        ...((!input.partial || !line.id) && { sortOrder: input.partial ? report.items.length + index : index }),
       };
       const current = line.id ? existing.get(line.id) : undefined;
       if (current) {
@@ -352,7 +399,9 @@ export async function saveDraft(actor: EodActor, reportId: string, input: EodDra
         keep.add(row.id);
       }
     }
-    const removed = report.items.filter((i) => !keep.has(i.id)).map((i) => i.id);
+    const removed = input.partial
+      ? report.items.filter((i) => input.removeIds?.includes(i.id) && !keep.has(i.id)).map((i) => i.id)
+      : report.items.filter((i) => !keep.has(i.id)).map((i) => i.id);
     if (removed.length) await tx.eodReportItem.deleteMany({ where: { id: { in: removed } } });
     await tx.eodReport.update({
       where: { id: reportId },
@@ -363,20 +412,21 @@ export async function saveDraft(actor: EodActor, reportId: string, input: EodDra
 }
 
 /**
- * Submits the report: untouched lines (no work written, status unchanged)
- * are dropped, status changes go to the tasks, and the report locks.
+ * Submits the report: the day's captures are saved as lines, lines that say
+ * nothing (no text, no status change, no time) are dropped, status changes
+ * made in the report go to the tasks, and the report locks.
  * Returns notifications for the changed tasks' reviewers.
  */
 export async function submitReport(actor: EodActor, reportId: string, now = new Date()) {
+  await materializeCaptures(actor, await ownDraft(actor, reportId), now);
   const report = await ownDraft(actor, reportId);
   const changed = (i: (typeof report.items)[number]) =>
     Boolean(i.taskId && i.statusAfter && i.statusAfter !== i.statusBefore) ||
     Boolean(i.workTaskId && i.workStatusAfter && i.workStatusAfter !== i.workStatusBefore);
-  const untouched = report.items.filter((i) => !i.workDone.trim() && !changed(i));
+  // Nothing written, no status change and no time: a line that says nothing.
+  const untouched = report.items.filter((i) => !i.workDone.trim() && !changed(i) && !i.minutes);
   const kept = report.items.filter((i) => !untouched.includes(i));
-  const missing = kept.find((i) => !i.workDone.trim());
-  if (missing) throw new UserFacingError(`Say what you did on "${missing.title}", or remove the line`);
-  if (kept.length === 0 && !report.summary) throw new UserFacingError("Add at least one line or a summary before submitting");
+  if (kept.length === 0 && !report.summary) throw new UserFacingError("Write what you did today before submitting");
 
   const notifications: EodNotification[] = [];
   // Client-workspace lines: applied in their own workspace (status, and the line on the client's day card).
@@ -398,9 +448,10 @@ export async function submitReport(actor: EodActor, reportId: string, now = new 
       select: { id: true, label: true, status: true, createdById: true, assignees: { select: { userId: true } }, reviewers: { select: { userId: true } } },
     });
     if (!task) continue; // deleted since — the line still records what was done
+    // Already there (a captured change, made on the task itself): nothing to apply.
+    if (task.status === item.statusAfter) continue;
     const mine = task.createdById === actor.userId || task.assignees.some((a) => a.userId === actor.userId);
     if (!mine && !canManageEods(actor.role)) throw new UserFacingError(`You can't change the status of "${task.label}"`);
-    if (task.status === item.statusAfter) continue;
     await db.task.update({
       where: { id: task.id },
       data: { status: item.statusAfter!, ...(item.statusAfter !== "BLOCKED" && { blockedReason: null }) },
@@ -526,8 +577,24 @@ export type TeamRow = {
   role: string;
   required: boolean;
   state: "SUBMITTED" | "DRAFT" | "MISSING" | "NOT_EXPECTED";
-  report: { id: string; submittedAt: Date | null; lines: number; minutes: number; comments: number } | null;
+  report: {
+    id: string;
+    submittedAt: Date | null;
+    lines: number;
+    minutes: number;
+    comments: number;
+    /** The start of what they wrote in the main box, for scanning the team at a glance. */
+    preview: string | null;
+  } | null;
 };
+
+const PREVIEW_CHARS = 160;
+
+function previewOf(summary: string | null) {
+  const text = summary?.replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS - 1).trimEnd()}…` : text;
+}
 
 /** Everyone who writes EODs, and where their report for `day` stands. */
 export async function teamDay(day: string, clientId?: string | null): Promise<TeamRow[]> {
@@ -539,7 +606,7 @@ export async function teamDay(day: string, clientId?: string | null): Promise<Te
     }),
     db.eodReport.findMany({
       where: { reportDate: asDate(day), ...(clientId && { items: { some: { clientId } } }) },
-      select: { id: true, userId: true, status: true, submittedAt: true, items: { select: { minutes: true } }, _count: { select: { comments: true } } },
+      select: { id: true, userId: true, status: true, submittedAt: true, summary: true, items: { select: { minutes: true } }, _count: { select: { comments: true } } },
     }),
   ]);
   const byUser = new Map(reports.map((r) => [r.userId, r]));
@@ -554,11 +621,31 @@ export async function teamDay(day: string, clientId?: string | null): Promise<Te
         required,
         state: r ? r.status : required ? "MISSING" : "NOT_EXPECTED",
         report: r
-          ? { id: r.id, submittedAt: r.submittedAt, lines: r.items.length, minutes: r.items.reduce((s, i) => s + (i.minutes ?? 0), 0), comments: r._count.comments }
+          ? {
+              id: r.id,
+              submittedAt: r.submittedAt,
+              lines: r.items.length,
+              minutes: r.items.reduce((s, i) => s + (i.minutes ?? 0), 0),
+              comments: r._count.comments,
+              preview: previewOf(r.summary),
+            }
           : null,
       };
     })
     .filter((row) => !clientId || row.report); // filtering by client: only reports that touch it
+}
+
+/**
+ * Every submitted report's own text (what they did, blockers, plan) in a date
+ * range, for the team export. Half of reports are written only here, with no
+ * task lines (docs/eod-consolidation-plan.md).
+ */
+export async function reportsForExport(from: string, to: string) {
+  return db.eodReport.findMany({
+    where: { status: "SUBMITTED", reportDate: { gte: asDate(from), lte: asDate(to) } },
+    orderBy: [{ reportDate: "asc" }, { user: { name: "asc" } }],
+    select: { reportDate: true, submittedAt: true, summary: true, blockers: true, tomorrowPlan: true, user: { select: { name: true } }, _count: { select: { items: true } } },
+  });
 }
 
 /** Every line of every submitted report in a date range, for the team export. */

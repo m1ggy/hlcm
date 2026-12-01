@@ -188,7 +188,7 @@ describe("EOD links", () => {
 
       const eodActor = { ...owner, timeZone: "UTC" };
       const report = await startDay(eodActor);
-      const line = report.items.find((i) => i.taskId === taskId)!;
+      const line = (await saveDraft(eodActor, report.id, { items: [{ taskId }] })).items.find((i) => i.taskId === taskId)!;
       await expect(saveDraft(eodActor, report.id, { items: [{ id: line.id, correspondenceIds: [elsewhere.id] }] })).rejects.toThrow(/isn't on this task/);
       const saved = await saveDraft(eodActor, report.id, { items: [{ id: line.id, workDone: "Chased the state", correspondenceIds: [onTask.id] }] });
       expect(saved.items[0].correspondence.map((c) => c.correspondence.subject)).toEqual(["Follow-up email"]);

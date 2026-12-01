@@ -3,60 +3,91 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Check, Link2, Loader2, Plus, Send, Trash2, X } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, CircleCheck, Eye, Link2, Loader2, Pencil, Plus, Send, Trash2, X } from "lucide-react";
 import { saveEodDraftAction, submitEodAction } from "@/lib/actions/eod";
-import { TASK_STATUSES, TASK_STATUS_LABELS, type TaskStatusValue } from "@/lib/task-status";
-import { WORK_TASK_STATUSES, WORK_TASK_STATUS_LABELS, type WorkTaskStatus } from "@/lib/work";
+import { TASK_STATUS_LABELS } from "@/lib/task-status";
+import { WORK_TASK_STATUS_LABELS } from "@/lib/work";
 import { unexpectedErrorMessage } from "@/lib/action-result";
+import { formatMinutes } from "@/lib/eod-format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SearchableSelect } from "@/components/ui/searchable-select";
-import { formatMinutes } from "@/lib/eod-format";
-import type { EodLine, EodReportData, LinkableCorrespondence, TaskOption, WorkTaskOption } from "./eod-types";
-import { CompanyRail, OTHER_COMPANY, companiesFor, companyOf, pickCompany } from "./company-rail";
+import { lineKey, type CapturedRow, type EodLine, type EodReportData, type LinkableCorrespondence, type TaskOption, type WorkTaskOption } from "./eod-types";
 
-// Today's report while it's a draft (docs/client-portal-eod-plan.md, Phase
-// C): a card per line — what you did, the task's new status, minutes, and
-// whether the client sees it — then summary, blockers and tomorrow's plan.
-// Lines are grouped by company: pick one on the left to see and add its lines.
-// Saves itself a moment after each change; Submit saves first.
+// Today's report while it's a draft (docs/eod-consolidation-plan.md): one box
+// for what they did, blockers and tomorrow's plan tucked away, and below it
+// what the app already captured (updates written on tasks, timers, status
+// changes), for reference, not to fill in again. A note on one task is the
+// only per-task thing left to type. Saves itself a moment after each change;
+// the first save starts the report.
 
 type Draft = Omit<EodLine, "id"> & { id?: string; key: string };
 const AUTOSAVE_MS = 1200;
 let nextKey = 0;
 const keyed = (l: EodLine): Draft => ({ ...l, key: l.id });
 const workKey = (w: { orgId: string; taskId: string }) => `w:${w.orgId}:${w.taskId}`;
-const taskCompany = (t: TaskOption) => companyOf({ clientId: t.clientId ?? null, clientName: t.clientName ?? null, work: null });
+
+/** A line worth showing: it says something (pre-filled empty lines from before this page don't). */
+const says = (l: Draft) =>
+  Boolean(l.workDone.trim()) ||
+  Boolean(l.minutes) ||
+  Boolean(l.taskId && l.statusAfter && l.statusAfter !== l.statusBefore) ||
+  Boolean(l.work && l.workStatusAfter && l.workStatusAfter !== l.workStatusBefore);
+
+const blankLine = (patch: Partial<Draft>): Draft => ({
+  key: `new-${nextKey++}`,
+  taskId: null,
+  title: "",
+  clientId: null,
+  clientName: null,
+  statusBefore: null,
+  statusAfter: null,
+  workDone: "",
+  internalNote: null,
+  minutes: null,
+  clientVisible: false,
+  correspondence: [],
+  work: null,
+  workStatusBefore: null,
+  workStatusAfter: null,
+  fromTaskUpdate: false,
+  addedAfterSubmit: false,
+  ...patch,
+});
 
 export function EodEditor({
   report,
+  captured,
   tasks,
   workTasks = [],
   linkable = [],
 }: {
-  report: EodReportData;
+  /** Null until the first save starts today's report. */
+  report: EodReportData | null;
+  captured: CapturedRow[];
   tasks: TaskOption[];
   /** My open tasks in client workspaces (workspace tasks Phase 5). */
   workTasks?: WorkTaskOption[];
   linkable?: LinkableCorrespondence[];
 }) {
   const router = useRouter();
-  const [lines, setLines] = useState<Draft[]>(() => report.items.map(keyed));
-  const [summary, setSummary] = useState(report.summary ?? "");
-  const [blockers, setBlockers] = useState(report.blockers ?? "");
-  const [tomorrowPlan, setTomorrowPlan] = useState(report.tomorrowPlan ?? "");
+  const [reportId, setReportId] = useState(report?.id ?? null);
+  const [lines, setLines] = useState<Draft[]>(() => (report?.items ?? []).map(keyed));
+  const [summary, setSummary] = useState(report?.summary ?? "");
+  const [blockers, setBlockers] = useState(report?.blockers ?? "");
+  const [tomorrowPlan, setTomorrowPlan] = useState(report?.tomorrowPlan ?? "");
+  const [moreOpen, setMoreOpen] = useState(Boolean(report?.blockers || report?.tomorrowPlan));
+  const [editing, setEditing] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "dirty" | "saving" | "error">("saved");
-  const [adding, setAdding] = useState<string | null>(null);
-  const [extraTitle, setExtraTitle] = useState("");
   const [submitting, startSubmit] = useTransition();
-  const [selected, setSelected] = useState<string | null>(null);
   const version = useRef(0);
   const saving = useRef<Promise<boolean> | null>(null);
+  const removed = useRef<Set<string>>(new Set());
+  const idRef = useRef(reportId);
 
   const snapshot = useRef({ lines, summary, blockers, tomorrowPlan });
   useEffect(() => {
@@ -67,24 +98,26 @@ export function EodEditor({
     if (saving.current) await saving.current;
     const sentVersion = version.current;
     const s = snapshot.current;
+    const removeIds = [...removed.current];
     const run = (async () => {
       setSaveState("saving");
       try {
-        const result = await saveEodDraftAction(report.id, {
+        const result = await saveEodDraftAction(idRef.current, {
           summary: s.summary,
           blockers: s.blockers,
           tomorrowPlan: s.tomorrowPlan,
+          removeIds,
           items: s.lines.map((l) => ({
             id: l.id,
             taskId: l.taskId,
             title: l.title,
-            statusAfter: l.statusAfter,
+            // No status controls here: statuses change on the task, so they're never sent.
             workDone: l.workDone,
             internalNote: l.internalNote,
             minutes: l.minutes,
             clientVisible: l.clientVisible,
             ...(l.taskId && { correspondenceIds: l.correspondence.map((c) => c.id) }),
-            ...(l.work && { workStatusAfter: l.workStatusAfter, ...(!l.id && { work: { orgId: l.work.orgId, taskId: l.work.taskId } }) }),
+            ...(l.work && !l.id && { work: { orgId: l.work.orgId, taskId: l.work.taskId } }),
           })),
         });
         if (!result.ok) {
@@ -92,21 +125,33 @@ export function EodEditor({
           setSaveState("error");
           return false;
         }
-        // New lines get their ids (and client) back, in the order sent.
-        const saved = result.data.items;
-        setLines((current) =>
-          current.map((l) => {
-            const i = s.lines.findIndex((x) => x.key === l.key);
-            const back = i >= 0 ? saved[i] : undefined;
-            if (!back || l.id) return l;
-            if (l.work) {
-              const wb = back.workStatusBefore as WorkTaskStatus | null;
-              return { ...l, id: back.id, workStatusBefore: wb, workStatusAfter: l.workStatusAfter ?? wb };
-            }
-            const before = back.statusBefore as TaskStatusValue | null;
-            return { ...l, id: back.id, clientId: back.clientId, statusBefore: before, statusAfter: l.statusAfter ?? before, clientVisible: l.clientVisible || Boolean(back.clientId) };
-          })
-        );
+        idRef.current = result.data.reportId;
+        setReportId(result.data.reportId);
+        for (const id of removeIds) removed.current.delete(id);
+        // New lines get their ids; lines added elsewhere meanwhile (an update
+        // written on a task) join the list.
+        const back = result.data.lines;
+        setLines((current) => {
+          const known = new Set(current.flatMap((l) => (l.id ? [l.id] : [])));
+          const next = current.map((l) => {
+            if (l.id) return l;
+            const match = back.find((b) => !known.has(b.id) && lineKey(b) === lineKey(l));
+            if (!match) return l;
+            known.add(match.id);
+            return {
+              ...l,
+              id: match.id,
+              statusBefore: match.statusBefore,
+              statusAfter: match.statusAfter,
+              workStatusBefore: match.workStatusBefore,
+              workStatusAfter: match.workStatusAfter,
+              clientId: match.clientId,
+              clientName: match.clientName,
+            };
+          });
+          const arrived = back.filter((b) => !known.has(b.id) && !removed.current.has(b.id)).map(keyed);
+          return arrived.length ? [...next, ...arrived] : next;
+        });
         setSaveState(version.current === sentVersion ? "saved" : "dirty");
         return true;
       } catch (error) {
@@ -119,15 +164,13 @@ export function EodEditor({
     const ok = await run;
     saving.current = null;
     return ok;
-  }, [report.id]);
+  }, []);
 
   // Autosave a moment after the last change.
-  const changeCount = useRef(0);
   const [changes, setChanges] = useState(0);
   const touch = useCallback(() => {
     version.current++;
-    changeCount.current++;
-    setChanges(changeCount.current);
+    setChanges((c) => c + 1);
     setSaveState("dirty");
   }, []);
   useEffect(() => {
@@ -140,185 +183,193 @@ export function EodEditor({
     setLines((current) => current.map((l) => (l.key === key ? { ...l, ...patch } : l)));
     touch();
   }
-  function remove(key: string) {
-    setLines((current) => current.filter((l) => l.key !== key));
+  function remove(line: Draft) {
+    if (line.id) removed.current.add(line.id);
+    setLines((current) => current.filter((l) => l.key !== line.key));
+    if (editing === line.key) setEditing(null);
     touch();
   }
-  function addTask(taskId: string | null) {
-    setAdding(null);
-    const work = workTasks.find((w) => workKey(w) === taskId);
-    if (work) {
-      setLines((current) => [
-        ...current,
-        {
-          key: `new-${nextKey++}`,
-          taskId: null,
-          title: work.title,
-          clientId: null,
-          clientName: null,
-          statusBefore: null,
-          statusAfter: null,
-          workDone: "",
-          internalNote: null,
-          minutes: null,
-          clientVisible: work.clientVisible,
-          correspondence: [],
-          work: { orgId: work.orgId, taskId: work.taskId, workspaceName: work.workspaceName },
-          workStatusBefore: null,
-          workStatusAfter: null,
-          fromTaskUpdate: false,
-          addedAfterSubmit: false,
-        },
-      ]);
-      setSelected(`w:${work.orgId}`);
-      touch();
+
+  /** Adds a note line for a task (`t:<id>` or `w:<org>:<id>`, picked or captured) and opens it. */
+  function addNote(key: string) {
+    setPicking(false);
+    const existing = lines.find((l) => lineKey(l) === key);
+    if (existing) {
+      setEditing(existing.key);
       return;
     }
-    const task = tasks.find((t) => t.id === taskId);
-    if (!task) return;
-    const client = { clientId: task.clientId ?? null, clientName: task.clientName ?? null };
-    setSelected(companyOf({ ...client, work: null }).key);
-    setLines((current) => [
-      ...current,
-      { key: `new-${nextKey++}`, taskId: task.id, title: task.label, ...client, statusBefore: null, statusAfter: null, workDone: "", internalNote: null, minutes: null, clientVisible: false, correspondence: [], work: null, workStatusBefore: null, workStatusAfter: null, fromTaskUpdate: false, addedAfterSubmit: false },
-    ]);
-    touch();
-  }
-  function addExtra() {
-    const title = extraTitle.trim();
-    if (!title) return;
-    setLines((current) => [
-      ...current,
-      { key: `new-${nextKey++}`, taskId: null, title, clientId: null, clientName: null, statusBefore: null, statusAfter: null, workDone: "", internalNote: null, minutes: null, clientVisible: false, correspondence: [], work: null, workStatusBefore: null, workStatusAfter: null, fromTaskUpdate: false, addedAfterSubmit: false },
-    ]);
-    setExtraTitle("");
-    setAdding(null);
-    setSelected(OTHER_COMPANY);
+    const cap = captured.find((c) => c.key === key);
+    let line: Draft;
+    if (key.startsWith("t:")) {
+      const taskId = key.slice(2);
+      const task = tasks.find((t) => t.id === taskId);
+      line = blankLine({ taskId, title: task?.label ?? cap?.title ?? "Task", clientId: task?.clientId ?? null, clientName: task?.clientName ?? cap?.where ?? null });
+    } else {
+      const option = workTasks.find((o) => workKey(o) === key);
+      const work = option ? { orgId: option.orgId, taskId: option.taskId, workspaceName: option.workspaceName } : cap?.work;
+      if (!work) return;
+      line = blankLine({ title: option?.title ?? cap?.title ?? "Task", work, clientVisible: option?.clientVisible ?? false });
+    }
+    setLines((current) => [...current, line]);
+    setEditing(line.key);
     touch();
   }
 
   function submit() {
     startSubmit(async () => {
       if (!(await save())) return;
-      const result = await submitEodAction(report.id);
+      const result = await submitEodAction(idRef.current!);
       if (!result.ok) {
         toast.error(result.error);
         return;
       }
-      toast.success("Report submitted — have a good evening");
+      toast.success("Report submitted. Have a good evening");
       router.refresh();
     });
   }
 
-  const onReport = useMemo(() => new Set(lines.map((l) => (l.work ? workKey(l.work) : l.taskId)).filter(Boolean)), [lines]);
-  const companies = useMemo(
-    () =>
-      companiesFor(lines, [
-        ...tasks.filter((t) => !onReport.has(t.id)).map(taskCompany),
-        ...workTasks.filter((w) => !onReport.has(workKey(w))).map((w) => ({ key: `w:${w.orgId}`, name: w.workspaceName })),
-        { key: OTHER_COMPANY, name: "Other work" },
-      ]),
-    [lines, tasks, workTasks, onReport]
-  );
-  const current = pickCompany(companies, selected);
-  const currentName = companies.find((c) => c.key === current)?.name ?? "";
-  const shown = lines.filter((l) => companyOf(l).key === current);
-  // "Add a task" offers only the selected company's open tasks.
+  // What's shown under "Already captured": lines that say something (or are
+  // being written), then captures with no line yet.
+  const shownLines = lines.filter((l) => says(l) || l.key === editing);
+  const onReport = useMemo(() => new Set(lines.map(lineKey).filter(Boolean)), [lines]);
+  const capturedByKey = useMemo(() => new Map(captured.map((c) => [c.key, c])), [captured]);
+  const pendingCaptures = captured.filter((c) => !onReport.has(c.key));
   const pickable = useMemo(
     () =>
       Object.fromEntries([
-        ...tasks
-          .filter((t) => !onReport.has(t.id) && taskCompany(t).key === current)
-          .map((t) => [t.id, t.applicationName ? `${t.label} — ${t.applicationName}` : t.label]),
-        ...workTasks.filter((w) => !onReport.has(workKey(w)) && `w:${w.orgId}` === current).map((w) => [workKey(w), `${w.title} — ${w.projectName}`]),
+        ...tasks.filter((t) => !onReport.has(`t:${t.id}`)).map((t) => [`t:${t.id}`, t.applicationName ? `${t.label} — ${t.applicationName}` : t.label]),
+        ...workTasks.filter((w) => !onReport.has(workKey(w))).map((w) => [workKey(w), `${w.title} — ${w.workspaceName}`]),
       ]),
-    [tasks, workTasks, onReport, current]
+    [tasks, workTasks, onReport]
   );
-  const written = lines.filter((l) => l.workDone.trim()).length;
-  const totalMinutes = lines.reduce((s, l) => s + (l.workDone.trim() ? l.minutes ?? 0 : 0), 0);
+  const totalMinutes =
+    shownLines.reduce((s, l) => s + (l.minutes ?? capturedByKey.get(lineKey(l) ?? "")?.minutes ?? 0), 0) +
+    pendingCaptures.reduce((s, c) => s + (c.minutes ?? 0), 0);
+  const capturedCount = shownLines.length + pendingCaptures.length;
+  const canSubmit = Boolean(summary.trim()) || capturedCount > 0;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-        <p>
-          Write what you did on each task you worked on. Lines you leave empty are dropped when you submit.
-        </p>
-        <SaveIndicator state={saveState} />
-      </div>
+      <section className="space-y-2">
+        <div className="flex items-end justify-between gap-2">
+          <Label htmlFor="eod-summary" className="text-base font-semibold">
+            What did you do today?
+          </Label>
+          <SaveIndicator state={saveState} />
+        </div>
+        <Textarea
+          id="eod-summary"
+          value={summary}
+          onChange={(e) => (setSummary(e.target.value), touch())}
+          placeholder="Type or paste your day: what you worked on, for whom, and where it stands."
+          rows={10}
+          className="min-h-56 text-sm"
+        />
+        <button
+          type="button"
+          onClick={() => setMoreOpen((o) => !o)}
+          className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+          aria-expanded={moreOpen}
+        >
+          <ChevronDown className={cn("size-4 transition-transform", !moreOpen && "-rotate-90")} />
+          Blockers &amp; plan for tomorrow <span className="text-xs">(optional)</span>
+        </button>
+        {moreOpen && (
+          <div className="grid gap-4 md:grid-cols-2">
+            <Field id="eod-blockers" label="Blockers" value={blockers} onChange={(v) => (setBlockers(v), touch())} placeholder="Anything stopping you, or waiting on someone" />
+            <Field id="eod-tomorrow" label="Plan for tomorrow" value={tomorrowPlan} onChange={(v) => (setTomorrowPlan(v), touch())} placeholder="What you'll pick up first" />
+          </div>
+        )}
+      </section>
 
-      <div className="grid gap-4 md:grid-cols-[16rem_1fr]">
-        <CompanyRail companies={companies} selected={current} onSelect={(key) => (setSelected(key), setAdding(null))} showWritten />
-        <div className="min-w-0 space-y-3">
-          <h2 className="font-medium">{currentName}</h2>
-          <ol className="space-y-3">
-            {shown.map((l) => (
-              <LineCard
-                key={l.key}
-                line={l}
-                linkable={l.taskId ? linkable.filter((c) => c.taskId === l.taskId) : []}
-                onChange={(patch) => update(l.key, patch)}
-                onRemove={() => remove(l.key)}
+      <section className="space-y-3 rounded-xl border bg-card p-4">
+        <div>
+          <h2 className="font-medium">Already captured today</h2>
+          <p className="text-sm text-muted-foreground">Updates you wrote on tasks, timers and status changes. No need to repeat them above.</p>
+        </div>
+        {capturedCount === 0 ? (
+          <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+            Nothing yet. Updates you write on a task, timers you run and status changes you make show up here.
+          </p>
+        ) : (
+          <ul className="divide-y">
+            {shownLines.map((l) =>
+              editing === l.key ? (
+                <LineEditor
+                  key={l.key}
+                  line={l}
+                  linkable={l.taskId ? linkable.filter((c) => c.taskId === l.taskId) : []}
+                  onChange={(patch) => update(l.key, patch)}
+                  onDone={() => setEditing(null)}
+                  onRemove={() => remove(l)}
+                />
+              ) : (
+                <CapturedItem
+                  key={l.key}
+                  title={l.title}
+                  where={l.work?.workspaceName ?? l.clientName}
+                  minutes={l.minutes ?? capturedByKey.get(lineKey(l) ?? "")?.minutes ?? null}
+                  move={statusMove(l) ?? statusMoveOf(capturedByKey.get(lineKey(l) ?? ""))}
+                  text={l.workDone}
+                  shared={l.clientVisible && Boolean(l.workDone.trim())}
+                  source={l.fromTaskUpdate ? `From your updates on the task${l.addedAfterSubmit ? " · added after submitting" : ""}` : null}
+                  action={
+                    <Button variant="ghost" size="icon-sm" onClick={() => setEditing(l.key)} aria-label={`Edit the note on ${l.title}`}>
+                      <Pencil className="size-3.5" />
+                    </Button>
+                  }
+                />
+              )
+            )}
+            {pendingCaptures.map((c) => (
+              <CapturedItem
+                key={c.key}
+                title={c.title}
+                where={c.where}
+                minutes={c.minutes}
+                move={statusMoveOf(c)}
+                text=""
+                shared={false}
+                source={c.minutes && !c.statusAfter ? "From your timer" : null}
+                action={
+                  <Button variant="ghost" size="sm" onClick={() => addNote(c.key)}>
+                    <Plus className="size-3.5" /> Note
+                  </Button>
+                }
               />
             ))}
-            {shown.length === 0 && (
-              <li className="rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
-                Nothing for {currentName} yet.{" "}
-                {current === OTHER_COMPANY ? "Add work that isn't on a task below." : Object.keys(pickable).length ? "Add a task below." : "You have no other open tasks here."}
-              </li>
-            )}
-          </ol>
+          </ul>
+        )}
 
-          <div className="flex flex-wrap items-center gap-2" data-print-hide>
-            {adding === "task" ? (
-              <div className="flex w-full max-w-md items-center gap-2">
-                <SearchableSelect items={pickable} value={null} onValueChange={addTask} placeholder="Pick a task…" searchPlaceholder="Search your tasks…" emptyText={`No other open tasks for ${currentName}.`} className="flex-1" />
-                <Button variant="ghost" onClick={() => setAdding(null)}>
-                  Cancel
-                </Button>
-              </div>
-            ) : adding === "extra" ? (
-              <form
-                className="flex w-full max-w-md items-center gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  addExtra();
-                }}
-              >
-                <Input autoFocus value={extraTitle} onChange={(e) => setExtraTitle(e.target.value)} placeholder="e.g. Team meeting, inbox cleanup" aria-label="What was it" />
-                <Button type="submit" disabled={!extraTitle.trim()}>
-                  Add
-                </Button>
-                <Button type="button" variant="ghost" onClick={() => setAdding(null)}>
-                  Cancel
-                </Button>
-              </form>
-            ) : (
-              <>
-                {current !== OTHER_COMPANY && (
-                  <Button variant="outline" onClick={() => setAdding("task")} disabled={!Object.keys(pickable).length}>
-                    <Plus className="size-4" /> Add a task
-                  </Button>
-                )}
-                <Button variant="outline" onClick={() => setAdding("extra")}>
-                  <Plus className="size-4" /> Work not on a task
-                </Button>
-              </>
-            )}
-          </div>
+        <div data-print-hide>
+          {picking ? (
+            <div className="flex w-full max-w-md items-center gap-2">
+              <SearchableSelect
+                items={pickable}
+                value={null}
+                onValueChange={(key) => key && addNote(key)}
+                placeholder="Pick a task…"
+                searchPlaceholder="Search your tasks…"
+                emptyText="No other open tasks."
+                className="flex-1"
+              />
+              <Button variant="ghost" onClick={() => setPicking(false)}>
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <Button variant="outline" size="sm" onClick={() => setPicking(true)} disabled={!Object.keys(pickable).length}>
+              <Plus className="size-4" /> Add a note to a task
+            </Button>
+          )}
         </div>
-      </div>
-
-      <section className="grid gap-4 rounded-xl border bg-card p-5 md:grid-cols-3">
-        <Field label="Summary of the day" value={summary} onChange={(v) => (setSummary(v), touch())} placeholder="The day in a sentence or two" />
-        <Field label="Blockers" value={blockers} onChange={(v) => (setBlockers(v), touch())} placeholder="Anything stopping you, or waiting on someone" />
-        <Field label="Plan for tomorrow" value={tomorrowPlan} onChange={(v) => (setTomorrowPlan(v), touch())} placeholder="What you'll pick up first" />
       </section>
 
       <div className="flex flex-wrap items-center justify-end gap-3">
         <p className="text-sm text-muted-foreground tabular-nums">
-          {written} {written === 1 ? "line" : "lines"} written{totalMinutes ? ` · ${formatMinutes(totalMinutes)}` : ""}
+          {capturedCount} captured{totalMinutes ? ` · ${formatMinutes(totalMinutes)} timed` : ""}
         </p>
-        <Button onClick={submit} loading={submitting} disabled={saveState === "saving"}>
+        <Button onClick={submit} loading={submitting} disabled={saveState === "saving" || !canSubmit}>
           <Send className="size-4" /> Submit report
         </Button>
       </div>
@@ -326,121 +377,108 @@ export function EodEditor({
   );
 }
 
-function LineCard({
+type Move = { from: string; to: string } | null;
+
+function statusMove(l: Draft): Move {
+  if (l.taskId && l.statusAfter && l.statusBefore && l.statusAfter !== l.statusBefore) return { from: TASK_STATUS_LABELS[l.statusBefore], to: TASK_STATUS_LABELS[l.statusAfter] };
+  if (l.work && l.workStatusAfter && l.workStatusBefore && l.workStatusAfter !== l.workStatusBefore)
+    return { from: WORK_TASK_STATUS_LABELS[l.workStatusBefore], to: WORK_TASK_STATUS_LABELS[l.workStatusAfter] };
+  return null;
+}
+
+function statusMoveOf(c: CapturedRow | undefined): Move {
+  if (!c?.statusAfter) return null;
+  return { from: c.statusBefore ? TASK_STATUS_LABELS[c.statusBefore] : "—", to: TASK_STATUS_LABELS[c.statusAfter] };
+}
+
+function CapturedItem({
+  title,
+  where,
+  minutes,
+  move,
+  text,
+  shared,
+  source,
+  action,
+}: {
+  title: string;
+  where: string | null;
+  minutes: number | null;
+  move: Move;
+  text: string;
+  shared: boolean;
+  source: string | null;
+  action: React.ReactNode;
+}) {
+  return (
+    <li className="flex gap-3 py-2.5">
+      <CircleCheck className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-medium">{title}</span>
+          {where && <span className="text-xs text-muted-foreground">{where}</span>}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+          {move && (
+            <span className="flex items-center gap-1">
+              {move.from} <ArrowRight className="size-3" /> <span className="font-medium text-foreground">{move.to}</span>
+            </span>
+          )}
+          {minutes ? <span className="tabular-nums">{formatMinutes(minutes)}</span> : null}
+          {shared && (
+            <span className="flex items-center gap-1" title="Shared with the client">
+              <Eye className="size-3" /> Client
+            </span>
+          )}
+          {source && <span>{source}</span>}
+        </div>
+        {text.trim() && <p className="mt-1 text-sm whitespace-pre-wrap">{text}</p>}
+      </div>
+      <div className="shrink-0">{action}</div>
+    </li>
+  );
+}
+
+function LineEditor({
   line,
   linkable,
   onChange,
+  onDone,
   onRemove,
 }: {
   line: Draft;
   linkable: LinkableCorrespondence[];
   onChange: (p: Partial<Draft>) => void;
+  onDone: () => void;
   onRemove: () => void;
 }) {
-  const [noteOpen, setNoteOpen] = useState(Boolean(line.internalNote));
   const [linking, setLinking] = useState(false);
   const linked = new Set(line.correspondence.map((c) => c.id));
   const choices = Object.fromEntries(
     linkable.filter((c) => !linked.has(c.id)).map((c) => [c.id, `${c.subject} · ${new Date(c.occurredAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`])
   );
   const id = `line-${line.key}`;
-  const empty = !line.workDone.trim();
   return (
-    <li className={cn("rounded-xl border bg-card p-4 transition-colors", empty && "border-dashed bg-card/60")}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="font-medium">{line.title}</p>
-          {!line.work && !line.taskId && <p className="text-xs text-muted-foreground">Not on a task</p>}
-          {line.fromTaskUpdate && (
-            <p className="text-xs text-muted-foreground">From your updates on the task{line.addedAfterSubmit ? " · added after submitting" : ""}</p>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {line.taskId && (
-            <Select value={line.statusAfter ?? line.statusBefore ?? "NOT_STARTED"} onValueChange={(v) => onChange({ statusAfter: v as TaskStatusValue })}>
-              <SelectTrigger size="sm" className="w-36" aria-label={`Status of ${line.title}`}>
-                <SelectValue>{(v: TaskStatusValue) => TASK_STATUS_LABELS[v]}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {TASK_STATUSES.map((s) => (
-                  <SelectItem key={s} value={s}>
-                    {TASK_STATUS_LABELS[s]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          {line.work && (
-            <Select
-              value={line.workStatusAfter ?? line.workStatusBefore ?? "TODO"}
-              onValueChange={(v) => onChange({ workStatusAfter: v as WorkTaskStatus })}
-            >
-              <SelectTrigger size="sm" className="w-36" aria-label={`Status of ${line.title}`}>
-                <SelectValue>{(v: WorkTaskStatus) => WORK_TASK_STATUS_LABELS[v]}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {WORK_TASK_STATUSES.map((s) => (
-                  <SelectItem key={s} value={s}>
-                    {WORK_TASK_STATUS_LABELS[s]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          <Button variant="ghost" size="icon" onClick={onRemove} aria-label={`Remove ${line.title}`}>
-            <Trash2 className="size-4" />
-          </Button>
-        </div>
+    <li className="space-y-2 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="font-medium">
+          {line.title}{" "}
+          {(line.work?.workspaceName ?? line.clientName) && <span className="text-xs font-normal text-muted-foreground">{line.work?.workspaceName ?? line.clientName}</span>}
+        </p>
+        <Button variant="ghost" size="icon-sm" onClick={onRemove} aria-label={`Remove ${line.title} from the report`}>
+          <Trash2 className="size-3.5" />
+        </Button>
       </div>
-      <div className="mt-3 grid gap-3 md:grid-cols-[1fr_auto]">
-        <div className="space-y-1">
-          <Label htmlFor={`${id}-work`} className="sr-only">
-            What you did on {line.title}
-          </Label>
-          <Textarea
-            id={`${id}-work`}
-            value={line.workDone}
-            onChange={(e) => onChange({ workDone: e.target.value })}
-            placeholder="What you did"
-            rows={2}
-          />
-        </div>
-        <div className="flex items-start gap-2 md:w-28 md:flex-col">
-          <Label htmlFor={`${id}-min`} className="text-xs text-muted-foreground md:sr-only">
-            Minutes
-          </Label>
-          <Input
-            id={`${id}-min`}
-            type="number"
-            min={0}
-            max={1440}
-            inputMode="numeric"
-            value={line.minutes ?? ""}
-            onChange={(e) => onChange({ minutes: e.target.value === "" ? null : Number(e.target.value) })}
-            placeholder="Minutes"
-            className="w-28"
-          />
-        </div>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <Label htmlFor={id} className="sr-only">
+        What you did on {line.title}
+      </Label>
+      <Textarea id={id} autoFocus value={line.workDone} onChange={(e) => onChange({ workDone: e.target.value })} placeholder="What you did on this task" rows={2} />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
         {(line.clientId || line.work) && (
           <label className="flex items-center gap-2">
             <Checkbox checked={line.clientVisible} onCheckedChange={(c) => onChange({ clientVisible: Boolean(c) })} />
             Share with the client
           </label>
-        )}
-        {noteOpen ? (
-          <Input
-            value={line.internalNote ?? ""}
-            onChange={(e) => onChange({ internalNote: e.target.value })}
-            placeholder="Internal note (never shared)"
-            aria-label={`Internal note on ${line.title}`}
-            className="max-w-md"
-          />
-        ) : (
-          <button type="button" className="text-muted-foreground underline-offset-4 hover:underline" onClick={() => setNoteOpen(true)}>
-            Add an internal note
-          </button>
         )}
         {line.taskId &&
           (linking ? (
@@ -448,8 +486,8 @@ function LineCard({
               <SearchableSelect
                 items={choices}
                 value={null}
-                onValueChange={(id) => {
-                  const c = linkable.find((x) => x.id === id);
+                onValueChange={(cid) => {
+                  const c = linkable.find((x) => x.id === cid);
                   setLinking(false);
                   if (c) onChange({ correspondence: [...line.correspondence, { id: c.id, subject: c.subject, kind: c.kind, occurredAt: c.occurredAt }] });
                 }}
@@ -469,9 +507,12 @@ function LineCard({
               </button>
             )
           ))}
+        <Button size="sm" variant="outline" className="ml-auto" onClick={onDone}>
+          Done
+        </Button>
       </div>
       {line.correspondence.length > 0 && (
-        <ul className="mt-2 flex flex-wrap gap-2" aria-label={`Correspondence on ${line.title}`}>
+        <ul className="flex flex-wrap gap-2" aria-label={`Correspondence on ${line.title}`}>
           {line.correspondence.map((c) => (
             <li key={c.id} className="flex items-center gap-1 rounded-md border bg-muted/40 py-0.5 pr-0.5 pl-2 text-xs">
               <Link2 className="size-3 text-muted-foreground" />
@@ -492,8 +533,7 @@ function LineCard({
   );
 }
 
-function Field({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (v: string) => void; placeholder: string }) {
-  const id = `eod-${label.toLowerCase().replace(/\W+/g, "-")}`;
+function Field({ id, label, value, onChange, placeholder }: { id: string; label: string; value: string; onChange: (v: string) => void; placeholder: string }) {
   return (
     <div className="space-y-1">
       <Label htmlFor={id}>{label}</Label>
@@ -505,13 +545,13 @@ function Field({ label, value, onChange, placeholder }: { label: string; value: 
 function SaveIndicator({ state }: { state: "saved" | "dirty" | "saving" | "error" }) {
   if (state === "saving" || state === "dirty")
     return (
-      <span className="flex items-center gap-1 text-xs">
+      <span className="flex items-center gap-1 text-xs text-muted-foreground">
         <Loader2 className="size-3 animate-spin" /> Saving…
       </span>
     );
   if (state === "error") return <span className="text-xs text-destructive">Not saved</span>;
   return (
-    <span className="flex items-center gap-1 text-xs">
+    <span className="flex items-center gap-1 text-xs text-muted-foreground">
       <Check className="size-3" /> Saved
     </span>
   );

@@ -120,7 +120,7 @@ function buildStaffSteps(role: string | undefined): TourStep[] {
       element: '[data-tour="nav-eod"]',
       popover: {
         title: "End of day",
-        description: "Your end-of-day report. Tick tasks off as you finish them and say what you did: each one lands here on its own. Start your day to list your open tasks and anything you timed, fill in the rest, and submit before you clock out. Managers see everyone's on the Team page.",
+        description: "Your end-of-day report: one box for what you did today. Updates you write on tasks, timers and status changes are captured on their own, so there's no need to repeat them. Submit before you clock out. Managers see everyone's on the Team page.",
         side: "right",
       },
       skipMissingElement: true,
