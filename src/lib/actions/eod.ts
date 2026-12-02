@@ -25,13 +25,14 @@ function refresh(reportId?: string) {
 
 /**
  * Autosave. With no report yet (the page opens straight to the editor), the
- * first save starts today's. Partial saves only (EodDraftInput.partial), and
- * every line comes back so the page picks up ones added meanwhile.
+ * first save starts the one for `day` (today, or a missed past day). Partial
+ * saves only (EodDraftInput.partial), and every line comes back so the page
+ * picks up ones added meanwhile.
  */
-export async function saveEodDraftAction(reportId: string | null, input: eod.EodDraftInput) {
+export async function saveEodDraftAction(reportId: string | null, input: eod.EodDraftInput, day?: string) {
   return toActionResult(async () => {
     const actor = await eodActor();
-    const id = reportId ?? (await eod.startDay(actor)).id;
+    const id = reportId ?? (await eod.startDay(actor, new Date(), day)).id;
     const report = await eod.saveDraft(actor, id, { ...input, partial: true });
     if (!reportId) refresh(id);
     return { reportId: id, lines: (await loadReportData(report)).items };

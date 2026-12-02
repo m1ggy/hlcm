@@ -17,7 +17,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { lineKey, type CapturedRow, type EodLine, type EodReportData, type LinkableCorrespondence, type TaskOption, type WorkTaskOption } from "./eod-types";
 
-// Today's report while it's a draft (docs/eod-consolidation-plan.md): one box
+// A report while it's a draft (docs/eod-consolidation-plan.md) — today's, or a
+// missed past day's (written late, within EOD_BACKFILL_DAYS): one box
 // for what they did, blockers and tomorrow's plan tucked away, and below it
 // what the app already captured (updates written on tasks, timers, status
 // changes), for reference, not to fill in again. A note on one task is the
@@ -28,6 +29,7 @@ type Draft = Omit<EodLine, "id"> & { id?: string; key: string };
 const AUTOSAVE_MS = 1200;
 let nextKey = 0;
 const keyed = (l: EodLine): Draft => ({ ...l, key: l.id });
+const dayLabel = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" });
 const workKey = (w: { orgId: string; taskId: string }) => `w:${w.orgId}:${w.taskId}`;
 
 /** A line worth showing: it says something (pre-filled empty lines from before this page don't). */
@@ -59,13 +61,19 @@ const blankLine = (patch: Partial<Draft>): Draft => ({
 });
 
 export function EodEditor({
+  day,
+  isToday = true,
   report,
   captured,
   tasks,
   workTasks = [],
   linkable = [],
 }: {
-  /** Null until the first save starts today's report. */
+  /** The report's day (YYYY-MM-DD); the first save starts the report for it. */
+  day: string;
+  /** False when writing a missed day's report late: the wording says "that day". */
+  isToday?: boolean;
+  /** Null until the first save starts the report. */
   report: EodReportData | null;
   captured: CapturedRow[];
   tasks: TaskOption[];
@@ -119,7 +127,7 @@ export function EodEditor({
             ...(l.taskId && { correspondenceIds: l.correspondence.map((c) => c.id) }),
             ...(l.work && !l.id && { work: { orgId: l.work.orgId, taskId: l.work.taskId } }),
           })),
-        });
+        }, day);
         if (!result.ok) {
           toast.error(result.error);
           setSaveState("error");
@@ -164,7 +172,7 @@ export function EodEditor({
     const ok = await run;
     saving.current = null;
     return ok;
-  }, []);
+  }, [day]);
 
   // Autosave a moment after the last change.
   const [changes, setChanges] = useState(0);
@@ -223,7 +231,7 @@ export function EodEditor({
         toast.error(result.error);
         return;
       }
-      toast.success("Report submitted. Have a good evening");
+      toast.success(isToday ? "Report submitted. Have a good evening" : "Report submitted");
       router.refresh();
     });
   }
@@ -253,7 +261,7 @@ export function EodEditor({
       <section className="space-y-2">
         <div className="flex items-end justify-between gap-2">
           <Label htmlFor="eod-summary" className="text-base font-semibold">
-            What did you do today?
+            {isToday ? "What did you do today?" : `What did you do on ${dayLabel(day)}?`}
           </Label>
           <SaveIndicator state={saveState} />
         </div>
@@ -261,7 +269,7 @@ export function EodEditor({
           id="eod-summary"
           value={summary}
           onChange={(e) => (setSummary(e.target.value), touch())}
-          placeholder="Type or paste your day: what you worked on, for whom, and where it stands."
+          placeholder={isToday ? "Type or paste your day: what you worked on, for whom, and where it stands." : "Writing this one late? Put down what you remember: what you worked on, for whom, and where it stands."}
           rows={10}
           className="min-h-56 text-sm"
         />
@@ -272,19 +280,19 @@ export function EodEditor({
           aria-expanded={moreOpen}
         >
           <ChevronDown className={cn("size-4 transition-transform", !moreOpen && "-rotate-90")} />
-          Blockers &amp; plan for tomorrow <span className="text-xs">(optional)</span>
+          Blockers &amp; plan for {isToday ? "tomorrow" : "the next day"} <span className="text-xs">(optional)</span>
         </button>
         {moreOpen && (
           <div className="grid gap-4 md:grid-cols-2">
             <Field id="eod-blockers" label="Blockers" value={blockers} onChange={(v) => (setBlockers(v), touch())} placeholder="Anything stopping you, or waiting on someone" />
-            <Field id="eod-tomorrow" label="Plan for tomorrow" value={tomorrowPlan} onChange={(v) => (setTomorrowPlan(v), touch())} placeholder="What you'll pick up first" />
+            <Field id="eod-tomorrow" label={isToday ? "Plan for tomorrow" : "Plan for the next day"} value={tomorrowPlan} onChange={(v) => (setTomorrowPlan(v), touch())} placeholder="What you'll pick up first" />
           </div>
         )}
       </section>
 
       <section className="space-y-3 rounded-xl border bg-card p-4">
         <div>
-          <h2 className="font-medium">Already captured today</h2>
+          <h2 className="font-medium">Already captured {isToday ? "today" : "that day"}</h2>
           <p className="text-sm text-muted-foreground">Updates you wrote on tasks, timers and status changes. No need to repeat them above.</p>
         </div>
         {capturedCount === 0 ? (

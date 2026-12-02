@@ -10,7 +10,7 @@ vi.mock("@/lib/email", () => ({
 import { systemPrisma as prisma } from "@/lib/prisma";
 import { runAsTenant, tenantDb } from "@/lib/db";
 import { forgetOrg } from "@/lib/tenant";
-import { addReportComment, captureDay, eodRequiredFor, reopenReport, reportsForExport, saveDraft, startDay, submitReport, teamDay, type EodActor } from "@/lib/eod";
+import { addReportComment, canStartEodFor, captureDay, eodRequiredFor, missedDays, reopenReport, reportsForExport, saveDraft, startDay, submitReport, teamDay, type EodActor } from "@/lib/eod";
 import { runEodReminders } from "@/lib/eod-reminders";
 
 // End-of-day reports (docs/client-portal-eod-plan.md, Phase C).
@@ -174,6 +174,46 @@ describe("after submitting", () => {
       expect((await addReportComment(manager, report.id, "Nice work on the renewal")).map((n) => n.userId)).toEqual([va.userId]);
       expect((await addReportComment(va, report.id, "Thanks!")).map((n) => n.userId)).toEqual([manager.userId]);
       await expect(addReportComment(other, report.id, "hi")).rejects.toThrow(/not found/);
+    });
+  });
+});
+
+describe("writing a missed day late", () => {
+  it("starts a report for a past day within the window, not the future or too far back", async () => {
+    await inOrg(async () => {
+      // Oz forgot Monday's report and writes it on Wednesday morning.
+      const late = await startDay(other, MORNING, "2026-11-02");
+      expect(late.reportDate.toISOString().slice(0, 10)).toBe("2026-11-02");
+      expect((await startDay(other, MORNING, "2026-11-02")).id).toBe(late.id);
+      await saveDraft(other, late.id, { summary: "Intake calls for two agencies", items: [], partial: true });
+      const { report } = await submitReport(other, late.id, MORNING);
+      expect(report.status).toBe("SUBMITTED");
+      expect(report.submittedAt?.toISOString()).toBe(MORNING.toISOString());
+      // Like any report: the author can't reopen it after its day; a manager can.
+      await expect(reopenReport(other, late.id, MORNING)).rejects.toThrow(/until the end of its day/);
+
+      await expect(startDay(other, MORNING, "2026-11-05")).rejects.toThrow(/hasn't happened/);
+      await expect(startDay(other, MORNING, "2026-10-04")).rejects.toThrow(/30 days back/);
+      expect((await startDay(other, MORNING, "2026-10-05")).reportDate.toISOString().slice(0, 10)).toBe("2026-10-05");
+      expect(canStartEodFor("2026-11-04", DAY)).toBe(true);
+      expect(canStartEodFor("not-a-day", DAY)).toBe(false);
+    });
+  });
+
+  it("lists days worked with no report, until one is started", async () => {
+    await inOrg(async () => {
+      const t = tenantDb(ORG.id);
+      // Val clocked in on Tuesday and timed a task on Sunday, and wrote neither report.
+      await t.timeEntry.create({ data: { userId: va.userId, clockIn: new Date("2026-11-03T09:00:00Z"), clockOut: new Date("2026-11-03T17:00:00Z") } });
+      await t.taskTimeEntry.create({
+        data: { userId: va.userId, taskId: tasks.open, startedAt: new Date("2026-11-01T10:00:00Z"), endedAt: new Date("2026-11-01T10:30:00Z"), source: "TIMER" },
+      });
+      // Too far back to write any more.
+      await t.timeEntry.create({ data: { userId: va.userId, clockIn: new Date("2026-09-01T09:00:00Z"), clockOut: new Date("2026-09-01T17:00:00Z") } });
+      // Today (with a report) is never listed.
+      expect(await missedDays(va, MORNING)).toEqual(["2026-11-03", "2026-11-01"]);
+      await startDay(va, MORNING, "2026-11-03");
+      expect(await missedDays(va, MORNING)).toEqual(["2026-11-01"]);
     });
   });
 });

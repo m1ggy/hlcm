@@ -52,6 +52,23 @@ export function eodToday(timeZone: string, now = new Date()) {
 
 const asDate = (day: string) => new Date(`${day}T00:00:00Z`);
 
+/** How far back someone can write a report they missed (a day they forgot, or were offline). */
+export const EOD_BACKFILL_DAYS = 30;
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The earliest day a report can still be written for, counting from `today`. */
+export function earliestEodDay(today: string) {
+  const d = asDate(today);
+  d.setUTCDate(d.getUTCDate() - EOD_BACKFILL_DAYS);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Whether a report can be started for `day`: today, or a past day within the backfill window. */
+export function canStartEodFor(day: string, today: string) {
+  return DAY_RE.test(day) && !Number.isNaN(Date.parse(day)) && day <= today && day >= earliestEodDay(today);
+}
+
 export const REPORT_INCLUDE = {
   user: { select: { id: true, name: true, email: true } },
   reopenedBy: { select: { name: true } },
@@ -91,6 +108,25 @@ export async function listMyReports(userId: string, take = 30) {
   });
 }
 
+/**
+ * Past days in the backfill window (before today) when the person worked —
+ * clocked in or timed a task — but has no report at all. Newest first. Drafts
+ * aren't here: they're already in the recent reports list.
+ */
+export async function missedDays(actor: EodActor, now = new Date()) {
+  const today = eodToday(actor.timeZone, now);
+  const from = earliestEodDay(today);
+  const range = dayRangeToInstants(from, today, actor.timeZone);
+  const [clockIns, timers, reports] = await Promise.all([
+    db.timeEntry.findMany({ where: { userId: actor.userId, clockIn: { gte: range.from, lte: range.to } }, select: { clockIn: true } }),
+    db.taskTimeEntry.findMany({ where: { userId: actor.userId, startedAt: { gte: range.from, lte: range.to } }, select: { startedAt: true } }),
+    db.eodReport.findMany({ where: { userId: actor.userId, reportDate: { gte: asDate(from), lte: asDate(today) } }, select: { reportDate: true } }),
+  ]);
+  const have = new Set(reports.map((r) => r.reportDate.toISOString().slice(0, 10)));
+  const worked = new Set([...clockIns.map((e) => e.clockIn), ...timers.map((e) => e.startedAt)].map((d) => toDateInputValue(d, actor.timeZone)));
+  return [...worked].filter((d) => d < today && d >= from && !have.has(d)).sort().reverse();
+}
+
 // Tasks the person can put on their report: assigned to them, created by
 // them, or — for managers — any task.
 async function assertCanReport(actor: EodActor, taskId: string) {
@@ -117,17 +153,23 @@ const clientOf = (t: { application: { clientId: string } | null; clientService: 
   t.application?.clientId ?? t.clientService?.clientId ?? null;
 
 /**
- * Today's report, started now if there isn't one. Empty: what they did goes in
- * the main box, and what the app already knows is captured, not pre-filled.
+ * The report for `day` (today by default), started now if there isn't one.
+ * Empty: what they did goes in the main box, and what the app already knows is
+ * captured, not pre-filled. A past day within EOD_BACKFILL_DAYS can be started
+ * too, for a report someone missed; its submittedAt shows it was written late.
  */
-export async function startDay(actor: EodActor, now = new Date()) {
+export async function startDay(actor: EodActor, now = new Date(), forDay?: string) {
   if (!canWriteEod(actor.role)) throw new UserFacingError("End-of-day reports aren't used for your role");
-  const day = eodToday(actor.timeZone, now);
+  const today = eodToday(actor.timeZone, now);
+  const day = forDay ?? today;
+  if (!canStartEodFor(day, today)) {
+    throw new UserFacingError(day > today ? "You can't write a report for a day that hasn't happened yet" : `Reports can only be written up to ${EOD_BACKFILL_DAYS} days back`);
+  }
   const existing = await getReportFor(actor.userId, day);
   if (existing) return existing;
   try {
     const report = await db.eodReport.create({ data: { userId: actor.userId, reportDate: asDate(day), startedAt: now }, include: REPORT_INCLUDE });
-    await recordAudit({ entityType: "EodReport", entityId: report.id, action: "start", actorId: actor.userId, newValue: day });
+    await recordAudit({ entityType: "EodReport", entityId: report.id, action: day === today ? "start" : "start-late", actorId: actor.userId, newValue: day });
     return report;
   } catch (error) {
     // Started twice at once (two tabs, or a task update): the other one won.
@@ -426,7 +468,7 @@ export async function submitReport(actor: EodActor, reportId: string, now = new 
   // Nothing written, no status change and no time: a line that says nothing.
   const untouched = report.items.filter((i) => !i.workDone.trim() && !changed(i) && !i.minutes);
   const kept = report.items.filter((i) => !untouched.includes(i));
-  if (kept.length === 0 && !report.summary) throw new UserFacingError("Write what you did today before submitting");
+  if (kept.length === 0 && !report.summary) throw new UserFacingError("Write what you did that day before submitting");
 
   const notifications: EodNotification[] = [];
   // Client-workspace lines: applied in their own workspace (status, and the line on the client's day card).

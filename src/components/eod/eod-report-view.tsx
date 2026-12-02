@@ -22,6 +22,12 @@ import { CompanyRail, companiesFor, companyOf, pickCompany } from "./company-rai
 // the author and their managers.
 
 const time = (d: Date) => new Date(d).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+// The viewer's local calendar day, to tell a report written after its day.
+const localDay = (d: Date) => {
+  const x = new Date(d);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+};
+const shortDay = (d: Date) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 export function EodReportView({ report, canReopen, showAuthor }: { report: EodReportData; canReopen: boolean; showAuthor: boolean }) {
   const router = useRouter();
@@ -52,7 +58,14 @@ export function EodReportView({ report, canReopen, showAuthor }: { report: EodRe
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-5 py-3 text-sm">
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {report.status === "SUBMITTED" ? (
-            <Badge>Submitted{report.submittedAt ? ` at ${time(report.submittedAt)}` : ""}</Badge>
+            <>
+              <Badge>Submitted{report.submittedAt ? ` at ${time(report.submittedAt)}` : ""}</Badge>
+              {report.submittedAt && localDay(report.submittedAt) > report.reportDate && (
+                <Badge variant="outline" title="Written after the day it covers">
+                  Written late · {shortDay(report.submittedAt)}
+                </Badge>
+              )}
+            </>
           ) : (
             <Badge variant="outline">Draft</Badge>
           )}

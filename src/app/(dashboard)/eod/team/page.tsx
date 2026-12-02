@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { DateJump } from "@/components/eod/eod-controls";
 import { RequiredToggle } from "@/components/eod/required-toggle";
 import { formatMinutes } from "@/lib/eod-format";
+import { toDateInputValue } from "@/lib/time-entries";
 
 // Everyone's end-of-day report for a day (docs/client-portal-eod-plan.md,
 // Phase C): managers see who submitted, who's still drafting and who's
@@ -136,7 +137,19 @@ export default async function EodTeamPage({ searchParams }: { searchParams: Prom
                 <TableCell className="text-right tabular-nums">{r.report?.lines || "—"}</TableCell>
                 <TableCell className="text-right tabular-nums">{r.report?.minutes ? formatMinutes(r.report.minutes) : "—"}</TableCell>
                 <TableCell className="text-sm text-muted-foreground">
-                  {r.report?.submittedAt ? r.report.submittedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: zone }) : "—"}
+                  {r.report?.submittedAt ? (
+                    toDateInputValue(r.report.submittedAt, zone) > day ? (
+                      <span title="Written after the day it covers">
+                        {r.report.submittedAt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: zone })},{" "}
+                        {r.report.submittedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: zone })}{" "}
+                        <Badge variant="outline">Late</Badge>
+                      </span>
+                    ) : (
+                      r.report.submittedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: zone })
+                    )
+                  ) : (
+                    "—"
+                  )}
                 </TableCell>
                 <TableCell>
                   <RequiredToggle userId={r.userId} required={r.required} name={r.name} />

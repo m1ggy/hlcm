@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ChevronLeft, ChevronRight, MessageSquare, Users } from "lucide-react";
-import { currentOrganization } from "@/lib/db";
+import { currentOrganization, db } from "@/lib/db";
 import { eodActor } from "@/lib/eod-session";
-import { canManageEods, canWriteEod, captureDay, eodToday, getReportFor, listMyReports } from "@/lib/eod";
+import { EOD_BACKFILL_DAYS, canManageEods, canStartEodFor, canWriteEod, captureDay, eodRequiredFor, eodToday, getReportFor, listMyReports, missedDays } from "@/lib/eod";
 import { capturedRows, loadReportData } from "@/lib/eod-view";
 import { listMyTaskOptions } from "@/lib/actions/tasks";
 import { listLinkableCorrespondence } from "@/lib/correspondence";
@@ -17,7 +17,9 @@ import { DateJump } from "@/components/eod/eod-controls";
 
 // My end-of-day report (docs/client-portal-eod-plan.md, Phase C; one box since
 // docs/eod-consolidation-plan.md): today's, or any earlier day's with ?date=.
-// Today opens straight to the editor; the first save starts the report.
+// Today, and a missed day up to EOD_BACKFILL_DAYS back, open straight to the
+// editor; the first save starts the report. The sidebar lists days they worked
+// with no report, then their recent reports.
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const shift = (day: string, n: number) => {
@@ -38,8 +40,16 @@ export default async function EodPage({ searchParams }: { searchParams: Promise<
   const today = eodToday(actor.timeZone);
   const { date } = await searchParams;
   const day = date && DAY.test(date) && !Number.isNaN(Date.parse(date)) && date <= today ? date : today;
-  const [report, tasks, history] = await Promise.all([getReportFor(actor.userId, day), listMyTaskOptions(), listMyReports(actor.userId, 14)]);
+  const [report, tasks, history, me] = await Promise.all([
+    getReportFor(actor.userId, day),
+    listMyTaskOptions(),
+    listMyReports(actor.userId, 14),
+    db.user.findUnique({ where: { id: actor.userId }, select: { role: true, eodRequired: true } }),
+  ]);
+  // Days they worked but wrote nothing — only for people expected to submit.
+  const missed = me && eodRequiredFor(me) ? await missedDays(actor) : [];
   const isToday = day === today;
+  const canStart = canStartEodFor(day, today);
   const manager = canManageEods(actor.role);
 
   return (
@@ -80,9 +90,11 @@ export default async function EodPage({ searchParams }: { searchParams: Promise<
 
         {report?.status === "SUBMITTED" ? (
           <EodReportView report={await loadReportData(report)} canReopen={isToday || manager} showAuthor={false} />
-        ) : report || isToday ? (
+        ) : report || canStart ? (
           <EodEditor
             key={day}
+            day={day}
+            isToday={isToday}
             report={report ? await loadReportData(report) : null}
             captured={await capturedRows(await captureDay(actor, day))}
             tasks={tasks}
@@ -93,39 +105,64 @@ export default async function EodPage({ searchParams }: { searchParams: Promise<
             )}
           />
         ) : (
-          <p className="rounded-xl border border-dashed p-6 text-sm text-muted-foreground">No report for this day.</p>
+          <p className="rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
+            No report for this day. Missed reports can be written up to {EOD_BACKFILL_DAYS} days back.
+          </p>
         )}
       </div>
 
-      <aside className="space-y-3">
-        <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Recent reports</h2>
-        {history.length === 0 ? (
-          <p className="text-sm text-muted-foreground">None yet.</p>
-        ) : (
-          <ul className="space-y-1">
-            {history.map((h) => {
-              const d = h.reportDate.toISOString().slice(0, 10);
-              return (
-                <li key={h.id}>
+      <aside className="space-y-6">
+        {missed.length > 0 && (
+          <section className="space-y-3">
+            <div>
+              <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Missing reports</h2>
+              <p className="mt-1 text-xs text-muted-foreground">Days you worked with no report. You can still write them.</p>
+            </div>
+            <ul className="space-y-1">
+              {missed.map((d) => (
+                <li key={d}>
                   <Link
                     href={`/eod?date=${d}`}
                     className={cn("flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted", d === day && "bg-muted font-medium")}
                   >
-                    <span>{shortDate(h.reportDate)}</span>
-                    <span className="flex items-center gap-1.5">
-                      {h._count.comments > 0 && (
-                        <span className="flex items-center gap-0.5 text-xs text-muted-foreground" aria-label={`${h._count.comments} comments`}>
-                          <MessageSquare className="size-3" /> {h._count.comments}
-                        </span>
-                      )}
-                      {h.status === "SUBMITTED" ? <Badge variant="secondary">Sent</Badge> : <Badge variant="outline">Draft</Badge>}
-                    </span>
+                    <span>{shortDate(new Date(`${d}T00:00:00Z`))}</span>
+                    <Badge variant="destructive">Missing</Badge>
                   </Link>
                 </li>
-              );
-            })}
-          </ul>
+              ))}
+            </ul>
+          </section>
         )}
+        <section className="space-y-3">
+          <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Recent reports</h2>
+          {history.length === 0 ? (
+            <p className="text-sm text-muted-foreground">None yet.</p>
+          ) : (
+            <ul className="space-y-1">
+              {history.map((h) => {
+                const d = h.reportDate.toISOString().slice(0, 10);
+                return (
+                  <li key={h.id}>
+                    <Link
+                      href={`/eod?date=${d}`}
+                      className={cn("flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted", d === day && "bg-muted font-medium")}
+                    >
+                      <span>{shortDate(h.reportDate)}</span>
+                      <span className="flex items-center gap-1.5">
+                        {h._count.comments > 0 && (
+                          <span className="flex items-center gap-0.5 text-xs text-muted-foreground" aria-label={`${h._count.comments} comments`}>
+                            <MessageSquare className="size-3" /> {h._count.comments}
+                          </span>
+                        )}
+                        {h.status === "SUBMITTED" ? <Badge variant="secondary">Sent</Badge> : <Badge variant="outline">Draft</Badge>}
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
       </aside>
     </div>
   );
