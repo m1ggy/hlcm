@@ -20,6 +20,20 @@ How it differs from this plan:
 - Waiting client requests are left out.
 - The person filter's "mine" for deadlines means assigned VA or assigned manager.
 
+**Phase 2 built 2026-12-02** on branch `calendar`. The code:
+- event rules: src/lib/calendar-events.ts
+- actions: src/lib/actions/calendar.ts
+- editor: src/components/calendar/event-dialog.tsx
+- migration: `20261202084049_calendar_events`
+
+How it differs from this plan:
+- `CalendarEvent` has no client or care-recipient link yet.
+- Own events show only on their owner's own "Me" view, never on a manager's view of you or on Everyone.
+- Drag uses pointer events, not @dnd-kit, and works with mouse or pen only. On touch, tapping still opens the item.
+- Dragging a project task shifts its start and due dates together.
+- Esc cancels a drag.
+- "Mark done" in the details panel and creating a task from the new-event popover were not built.
+
 **Decided (2026-11-30):** show both CRM items and the user's own events; layers are
 one click to toggle; Google/Outlook sync is a later phase, not v1.
 

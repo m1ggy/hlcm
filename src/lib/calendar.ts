@@ -3,6 +3,7 @@ import { applicationVisibilityFilter, canAccessInvoices, isManagement } from "@/
 import { dayRangeToInstants } from "@/lib/time-entries";
 import { taskWhere, workScope } from "@/lib/work";
 import { addDays } from "@/lib/calendar-dates";
+import { eventsInRange } from "@/lib/calendar-events";
 import type { CalendarItem, CalendarLayer } from "@/lib/calendar-shared";
 
 export { CALENDAR_LAYERS, CALENDAR_LAYER_LABELS, type CalendarItem, type CalendarLayer } from "@/lib/calendar-shared";
@@ -33,9 +34,9 @@ export function layersFor(actor: CalendarActor): CalendarLayer[] {
   if (actor.role === "CAREGIVER") return [];
   const scope = workScope({ userId: actor.userId, role: actor.role, isAssigned: actor.isAssigned, orgKind: actor.orgKind });
   const work = scope.side === "team";
-  if (actor.orgKind === "TASKS") return work ? ["work"] : [];
+  if (actor.orgKind === "TASKS") return work ? ["events", "work"] : [];
   if (!CRM_ROLES.includes(actor.role)) return [];
-  const layers: CalendarLayer[] = ["tasks"];
+  const layers: CalendarLayer[] = ["events", "tasks"];
   if (work) layers.push("work");
   layers.push("meetings", "deadlines");
   if (canAccessInvoices(actor.role)) layers.push("invoices");
@@ -105,8 +106,11 @@ export async function calendarItems(
   const parts = await Promise.all(
     layers.map((layer) => {
       switch (layer) {
+        case "events":
+          // Private: only ever on their owner's own calendar.
+          return person === "me" ? ownEvents(actor, instants.from, instants.to, opts.from, opts.to) : Promise.resolve([]);
         case "tasks":
-          return licensingTasks(who, dayFrom, dayTo);
+          return licensingTasks(actor, who, dayFrom, dayTo);
         case "work":
           return workTasks(actor, who, opts.from, opts.to);
         case "meetings":
@@ -122,7 +126,28 @@ export async function calendarItems(
   return parts.flat().sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : a.title.localeCompare(b.title)));
 }
 
-async function licensingTasks(who: string | null, from: Date, to: Date): Promise<CalendarItem[]> {
+async function ownEvents(actor: CalendarActor, from: Date, to: Date, fromDay: string, toDay: string): Promise<CalendarItem[]> {
+  const events = await eventsInRange(actor, from, to, fromDay, toDay);
+  return events.map((e) => ({
+    id: `event:${e.id}`,
+    layer: "events",
+    title: e.title,
+    context: null,
+    allDay: e.allDay,
+    start: e.allDay ? dayOf(e.startAt) : e.startAt.toISOString(),
+    end: e.allDay ? (dayOf(e.endAt) > dayOf(e.startAt) ? dayOf(e.endAt) : null) : e.endAt.toISOString(),
+    href: "/calendar",
+    joinUrl: e.location && /^https?:\/\//i.test(e.location) ? e.location : null,
+    people: [],
+    status: null,
+    done: false,
+    editable: true,
+    notes: e.notes,
+    location: e.location,
+  }));
+}
+
+async function licensingTasks(actor: CalendarActor, who: string | null, from: Date, to: Date): Promise<CalendarItem[]> {
   const tasks = await db.task.findMany({
     where: {
       dueDate: { gte: from, lt: to },
@@ -154,6 +179,8 @@ async function licensingTasks(who: string | null, from: Date, to: Date): Promise
     people: t.assignees.map((a) => a.user),
     status: TASK_STATUS[t.status] ?? t.status,
     done: ["COMPLETED", "NA", "CLOSED"].includes(t.status),
+    // The task's own rule (assertCanEditTask) has the final say when it's moved.
+    editable: isManagement(actor.role) || t.assignees.some((a) => a.user.id === actor.userId),
   }));
 }
 
@@ -204,6 +231,7 @@ async function workTasks(actor: CalendarActor, who: string | null, from: string,
       people: t.assignees.map((a) => a.user),
       status: WORK_STATUS[t.status] ?? t.status,
       done: t.status === "DONE",
+      editable: scope.canEditTasks,
     };
   });
 }
@@ -237,6 +265,7 @@ async function meetings(who: string | null, from: Date, to: Date): Promise<Calen
     people: l.assignedTo ? [l.assignedTo] : [],
     status: LEAD_STAGE[l.stage] ?? l.stage,
     done: false,
+    editable: false,
   }));
 }
 
@@ -260,7 +289,7 @@ async function deadlines(actor: CalendarActor, who: string | null, from: Date, t
       take: 500,
     }),
   ]);
-  const base = { layer: "deadlines" as const, allDay: true, end: null, joinUrl: null, status: null, done: false };
+  const base = { layer: "deadlines" as const, allDay: true, end: null, joinUrl: null, status: null, done: false, editable: false };
   return [
     ...apps.map((a) => ({
       ...base,
@@ -311,6 +340,7 @@ async function invoices(from: Date, to: Date): Promise<CalendarItem[]> {
     people: [],
     status: i.status === "PARTIALLY_PAID" ? "Partially paid" : i.status === "OVERDUE" ? "Overdue" : "Sent",
     done: false,
+    editable: false,
   }));
 }
 

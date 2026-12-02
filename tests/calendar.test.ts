@@ -24,6 +24,7 @@ import { runAsTenant, tenantDb } from "@/lib/db";
 import { forgetOrg } from "@/lib/tenant";
 import { calendarItems, layersFor, resolvePerson, type CalendarActor } from "@/lib/calendar";
 import { addMonths, viewRange, zonedDayAndMinutes } from "@/lib/calendar-dates";
+import { createEvent, deleteEvent, moveEvent, updateEvent } from "@/lib/calendar-events";
 
 const ORG = { id: "org_calendar", slug: "calendar-co", name: "Calendar Co" };
 const TASKS_ORG = { id: "org_calendar_tasks", slug: "calendar-tasks", name: "Calendar Tasks Co" };
@@ -124,10 +125,10 @@ describe("calendar dates", () => {
 
 describe("layers", () => {
   it("depend on the workspace and role", () => {
-    expect(layersFor(va)).toEqual(["tasks", "work", "meetings", "deadlines"]);
+    expect(layersFor(va)).toEqual(["events", "tasks", "work", "meetings", "deadlines"]);
     expect(layersFor(accountant)).toContain("invoices");
     expect(layersFor({ ...va, role: "CAREGIVER" })).toEqual([]);
-    expect(layersFor({ ...va, orgKind: "TASKS", isAssigned: true })).toEqual(["work"]);
+    expect(layersFor({ ...va, orgKind: "TASKS", isAssigned: true })).toEqual(["events", "work"]);
     expect(layersFor({ ...va, orgKind: "TASKS", role: "CLIENT" })).toEqual([]);
   });
 });
@@ -143,7 +144,7 @@ describe("person filter", () => {
 
 describe("calendarItems", () => {
   it("shows my own week: my tasks, my meetings, my deadlines", async () => {
-    const items = await inOrg(() => calendarItems(va, WEEK));
+    const items = await inOrg(() => calendarItems(va, { ...WEEK, layers: ["tasks", "work", "meetings", "deadlines"] }));
     expect(titles(items)).toEqual(
       ["Deficiency response due: CILA license", "Draft copy", "Meeting: Late", "Meeting: Pat", "Renew IDPH"].sort(),
     );
@@ -154,13 +155,14 @@ describe("calendarItems", () => {
   });
 
   it("a staff member asking for everyone still gets only their own", async () => {
-    const items = await inOrg(() => calendarItems(other, { ...WEEK, person: "everyone" }));
+    const items = await inOrg(() => calendarItems(other, { ...WEEK, person: "everyone", layers: ["tasks", "deadlines"] }));
     expect(titles(items)).toEqual(["Deficiency response due: Oz's case", "Other's task"].sort());
   });
 
   it("a manager sees a teammate's calendar, or everyone's", async () => {
     const vals = await inOrg(() => calendarItems(manager, { ...WEEK, person: va.userId }));
-    expect(titles(vals)).toEqual(titles(await inOrg(() => calendarItems(va, WEEK))));
+    const notEvents = ["tasks", "work", "meetings", "deadlines"] as const;
+    expect(titles(vals)).toEqual(titles(await inOrg(() => calendarItems(va, { ...WEEK, layers: [...notEvents] }))));
 
     const all = await inOrg(() => calendarItems(manager, { ...WEEK, person: "everyone" }));
     expect(titles(all)).toEqual(
@@ -180,7 +182,52 @@ describe("calendarItems", () => {
   });
 
   it("a single day finds a project task spanning it", async () => {
-    const day = await inOrg(() => calendarItems(va, { from: "2026-11-30", to: "2026-11-30" }));
+    const day = await inOrg(() => calendarItems(va, { from: "2026-11-30", to: "2026-11-30", layers: ["work"] }));
     expect(titles(day)).toEqual(["Draft copy"]);
+  });
+});
+
+describe("own events (Phase 2)", () => {
+  it("are private, timed in the owner's timezone, and move with their length kept", async () => {
+    const created = await inOrg(() =>
+      createEvent(va, { title: "Call reviewer", allDay: false, startDay: "2026-12-03", endDay: "2026-12-03", startTime: "09:00", endTime: "10:30", location: "https://meet.example/x" }),
+    );
+    // 9am Chicago = 15:00 UTC.
+    expect(created.startAt.toISOString()).toBe("2026-12-03T15:00:00.000Z");
+
+    const mine = await inOrg(() => calendarItems(va, { ...WEEK, layers: ["events"] }));
+    expect(mine).toMatchObject([{ title: "Call reviewer", allDay: false, editable: true, joinUrl: "https://meet.example/x" }]);
+    // Not on a manager's view of Val's calendar, nor on everyone's.
+    expect(await inOrg(() => calendarItems(manager, { ...WEEK, person: va.userId, layers: ["events"] }))).toEqual([]);
+    expect(await inOrg(() => calendarItems(manager, { ...WEEK, person: "everyone", layers: ["events"] }))).toEqual([]);
+    // Nobody else can change it.
+    await expect(inOrg(() => updateEvent(manager, created.id, { title: "x", allDay: true, startDay: "2026-12-03", endDay: "2026-12-03" }))).rejects.toThrow();
+    await expect(inOrg(() => deleteEvent(other, created.id))).rejects.toThrow();
+
+    // Dragged to Friday 2:15pm.
+    const moved = await inOrg(() => moveEvent(va, created.id, "2026-12-03", "2026-12-04", 14 * 60 + 15));
+    expect(zonedDayAndMinutes(moved.startAt.toISOString(), TZ)).toEqual({ day: "2026-12-04", minutes: 14 * 60 + 15 });
+    expect(moved.endAt.getTime() - moved.startAt.getTime()).toBe(90 * 60 * 1000);
+    // Dropped on a day in month view: keeps its time.
+    const again = await inOrg(() => moveEvent(va, created.id, "2026-12-04", "2026-12-01", null));
+    expect(zonedDayAndMinutes(again.startAt.toISOString(), TZ)).toEqual({ day: "2026-12-01", minutes: 14 * 60 + 15 });
+
+    await inOrg(() => deleteEvent(va, created.id));
+    expect(await inOrg(() => calendarItems(va, { ...WEEK, layers: ["events"] }))).toEqual([]);
+  });
+
+  it("all-day events span days and shift by the days they were dragged", async () => {
+    const trip = await inOrg(() => createEvent(va, { title: "Conference", allDay: true, startDay: "2026-11-30", endDay: "2026-12-01" }));
+    const before = await inOrg(() => calendarItems(va, { from: "2026-12-01", to: "2026-12-01", layers: ["events"] }));
+    expect(before).toMatchObject([{ allDay: true, start: "2026-11-30", end: "2026-12-01" }]);
+    // Grabbed on its second day, dropped two days later.
+    await inOrg(() => moveEvent(va, trip.id, "2026-12-01", "2026-12-03", null));
+    const after = await inOrg(() => calendarItems(va, { ...WEEK, layers: ["events"] }));
+    expect(after).toMatchObject([{ start: "2026-12-02", end: "2026-12-03" }]);
+  });
+
+  it("rejects an event that ends before it starts, or has no title", async () => {
+    await expect(inOrg(() => createEvent(va, { title: "Oops", allDay: false, startDay: "2026-12-03", endDay: "2026-12-03", startTime: "10:00", endTime: "09:00" }))).rejects.toThrow(/ends before/);
+    await expect(inOrg(() => createEvent(va, { title: "  ", allDay: true, startDay: "2026-12-03", endDay: "2026-12-03" }))).rejects.toThrow(/title/);
   });
 });
