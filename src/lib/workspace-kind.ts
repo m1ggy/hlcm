@@ -19,6 +19,8 @@ export function homePathFor(kind: "FULL" | "TASKS" | null | undefined): string {
 
 const TASKS_PATHS = [
   "/work",
+  // The team's calendar of project tasks (docs/calendar-plan.md).
+  "/calendar",
   "/account",
   "/admin/users",
   "/admin/organization",

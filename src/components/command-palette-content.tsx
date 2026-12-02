@@ -12,6 +12,7 @@ import {
   UserCircle,
   Clock,
   Loader2,
+  CalendarRange,
 } from "lucide-react";
 import {
   Command,
@@ -31,6 +32,7 @@ const NAV_ITEMS = [
   { href: "/clients", label: "Clients", icon: Users },
   { href: "/applications", label: "Applications", icon: ClipboardList },
   { href: "/tasks", label: "My Tasks", icon: CheckSquare },
+  { href: "/calendar", label: "Calendar", icon: CalendarRange },
   { href: "/account", label: "Account", icon: UserCircle },
 ];
 

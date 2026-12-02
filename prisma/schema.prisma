@@ -75,6 +75,7 @@ model Organization {
   workTaskTemplates     WorkTaskTemplate[]
   assignmentsIn         WorkspaceAssignment[]   @relation("AssignmentOrg")
   eodReports            EodReport[]
+  calendarEvents        CalendarEvent[]
   eodReportItems        EodReportItem[]
   eodReportComments     EodReportComment[]
   correspondence        Correspondence[]
@@ -545,6 +546,7 @@ model User {
   eodRequired           Boolean?
   eodReports            EodReport[]            @relation("EodReportAuthor")
   eodReportsReopened    EodReport[]            @relation("EodReportReopenedBy")
+  calendarEvents        CalendarEvent[]
   eodReportComments     EodReportComment[]
   correspondenceCreated Correspondence[]       @relation("CorrespondenceCreatedBy")
   shareLinksCreated     ApplicationShareLink[] @relation("ShareLinkCreatedBy")
@@ -3297,6 +3299,30 @@ model WorkSummaryNote {
 enum EodStatus {
   DRAFT
   SUBMITTED
+}
+
+// Someone's own event on the calendar (docs/calendar-plan.md, Phase 2) —
+// private to its owner. All-day events store their first and last day as
+// UTC midnight (endAt inclusive), like every other date-only field; timed
+// events store real instants.
+model CalendarEvent {
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_org_id()"))
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  owner          User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  ownerId        String
+  title          String
+  notes          String?
+  // Free text or a link; a link shows a Join button.
+  location       String?
+  startAt        DateTime
+  endAt          DateTime
+  allDay         Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId, ownerId, startAt])
+  @@map("calendar_events")
 }
 
 model EodReport {
