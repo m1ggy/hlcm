@@ -1,0 +1,186 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// The calendar (docs/calendar-plan.md, Phase 1): what each person sees, from
+// which layer, on which day.
+
+// Not importOriginal — the real module pulls in next-auth, which doesn't load outside Next.
+vi.mock("@/lib/rbac", () => {
+  const isSuperuser = (role: string) => role === "OWNER" || role === "DEVELOPER";
+  const isAdmin = (role: string) => role === "ADMIN" || role === "ACCOUNTANT" || isSuperuser(role);
+  return {
+    isSuperuser,
+    isAdmin,
+    isManagement: (role: string) => isAdmin(role) || role === "MANAGER",
+    canAccessInvoices: (role: string) => role === "ACCOUNTANT" || isSuperuser(role),
+    applicationVisibilityFilter: (s: { user: { id: string; role: string } }) =>
+      isAdmin(s.user.role) || s.user.role === "MANAGER"
+        ? {}
+        : { OR: [{ assignedUserId: s.user.id }, { accessGrants: { some: { userId: s.user.id } } }] },
+  };
+});
+
+import { systemPrisma as prisma } from "@/lib/prisma";
+import { runAsTenant, tenantDb } from "@/lib/db";
+import { forgetOrg } from "@/lib/tenant";
+import { calendarItems, layersFor, resolvePerson, type CalendarActor } from "@/lib/calendar";
+import { addMonths, viewRange, zonedDayAndMinutes } from "@/lib/calendar-dates";
+
+const ORG = { id: "org_calendar", slug: "calendar-co", name: "Calendar Co" };
+const TASKS_ORG = { id: "org_calendar_tasks", slug: "calendar-tasks", name: "Calendar Tasks Co" };
+const inOrg = <T,>(fn: () => Promise<T>) => runAsTenant(ORG, fn);
+const TZ = "America/Chicago";
+
+let va: CalendarActor;
+let other: CalendarActor;
+let manager: CalendarActor;
+let accountant: CalendarActor;
+
+beforeAll(async () => {
+  await prisma.organization.deleteMany({ where: { id: { in: [ORG.id, TASKS_ORG.id] } } });
+  await prisma.organization.create({ data: { ...ORG, timezone: TZ } });
+  await prisma.organization.create({ data: { ...TASKS_ORG, kind: "TASKS" } });
+  forgetOrg(ORG.slug);
+  forgetOrg(TASKS_ORG.slug);
+  const t = tenantDb(ORG.id);
+  const mk = (name: string, role: "STAFF" | "MANAGER" | "ACCOUNTANT") =>
+    t.user.create({ data: { name, email: `${name.toLowerCase().replace(" ", ".")}@calendar.test`, passwordHash: "x", role } });
+  const [v, o, m, a] = await Promise.all([mk("Val VA", "STAFF"), mk("Oz Other", "STAFF"), mk("Mo Manager", "MANAGER"), mk("Al Accountant", "ACCOUNTANT")]);
+  const actor = (id: string, role: string): CalendarActor => ({ userId: id, role, timeZone: TZ, orgKind: "FULL", isAssigned: false });
+  va = actor(v.id, "STAFF");
+  other = actor(o.id, "STAFF");
+  manager = actor(m.id, "MANAGER");
+  accountant = actor(a.id, "ACCOUNTANT");
+
+  const client = await t.client.create({ data: { name: "Sunrise Home", createdById: m.id } });
+
+  // Licensing tasks: one each, due Dec 3; one archived; one outside the week.
+  const task = async (label: string, due: string, userId: string, extra: object = {}) => {
+    const row = await t.task.create({ data: { label, dueDate: new Date(due), createdById: m.id, ...extra } });
+    await t.taskAssignee.create({ data: { taskId: row.id, userId } });
+  };
+  await task("Renew IDPH", "2026-12-03", v.id);
+  await task("Other's task", "2026-12-03", o.id);
+  await task("Archived task", "2026-12-03", v.id, { archived: true });
+  await task("Next month", "2027-01-15", v.id);
+
+  // Project task spanning Nov 28 → Dec 2.
+  const project = await t.workProject.create({ data: { name: "Website", createdById: m.id } });
+  const wt = await t.workTask.create({
+    data: { projectId: project.id, title: "Draft copy", startDate: new Date("2026-11-28"), dueDate: new Date("2026-12-02"), createdById: m.id },
+  });
+  await t.workTaskAssignee.create({ data: { taskId: wt.id, userId: v.id } });
+
+  // Meetings: Val's at 9am Chicago on Dec 4 (15:00Z); an unassigned one.
+  const lead = (name: string, start: string, assignedToId: string | null) =>
+    t.lead.create({
+      data: {
+        inviteeName: name,
+        inviteeEmail: `${name.toLowerCase()}@x.test`,
+        meetingStartAt: new Date(start),
+        meetingEndAt: new Date(new Date(start).getTime() + 30 * 60 * 1000),
+        meetingJoinUrl: "https://zoom.example/j/1",
+        calendlyEventUri: `ev-${name}`,
+        calendlyInviteeUri: `inv-${name}`,
+        answers: [],
+        assignedToId,
+      },
+    });
+  await lead("Pat", "2026-12-04T15:00:00Z", v.id);
+  await lead("Unassigned", "2026-12-04T16:00:00Z", null);
+  // 11:30pm Chicago on Dec 5 is Dec 6 in UTC: still Dec 5 on the calendar.
+  await lead("Late", "2026-12-06T05:30:00Z", v.id);
+
+  // Deadlines: Val's application, Oz's application.
+  await t.application.create({
+    data: { name: "CILA license", clientId: client.id, assignedUserId: v.id, createdById: m.id, deficiencyResponseDueDate: new Date("2026-12-01") },
+  });
+  await t.application.create({
+    data: { name: "Oz's case", clientId: client.id, assignedUserId: o.id, createdById: m.id, deficiencyResponseDueDate: new Date("2026-12-01") },
+  });
+
+  // An unpaid invoice due Dec 5, and a paid one.
+  await t.invoice.create({ data: { clientId: client.id, status: "SENT", dueDate: new Date("2026-12-05"), createdById: a.id } });
+  await t.invoice.create({ data: { clientId: client.id, status: "PAID", dueDate: new Date("2026-12-05"), createdById: a.id } });
+});
+
+afterAll(async () => {
+  await prisma.$disconnect();
+});
+
+const WEEK = viewRange("week", "2026-12-02"); // Sun Nov 29 – Sat Dec 5
+const titles = (items: { title: string }[]) => items.map((i) => i.title).sort();
+
+describe("calendar dates", () => {
+  it("weeks run Sunday to Saturday; months cover whole weeks", () => {
+    expect(WEEK).toEqual({ from: "2026-11-29", to: "2026-12-05" });
+    expect(viewRange("month", "2026-12-15")).toEqual({ from: "2026-11-29", to: "2027-01-02" });
+    expect(addMonths("2027-01-31", 1)).toBe("2027-02-28");
+  });
+
+  it("reads an instant on the viewer's wall clock", () => {
+    expect(zonedDayAndMinutes("2026-12-06T05:30:00Z", TZ)).toEqual({ day: "2026-12-05", minutes: 23 * 60 + 30 });
+  });
+});
+
+describe("layers", () => {
+  it("depend on the workspace and role", () => {
+    expect(layersFor(va)).toEqual(["tasks", "work", "meetings", "deadlines"]);
+    expect(layersFor(accountant)).toContain("invoices");
+    expect(layersFor({ ...va, role: "CAREGIVER" })).toEqual([]);
+    expect(layersFor({ ...va, orgKind: "TASKS", isAssigned: true })).toEqual(["work"]);
+    expect(layersFor({ ...va, orgKind: "TASKS", role: "CLIENT" })).toEqual([]);
+  });
+});
+
+describe("person filter", () => {
+  it("only management can look at someone else's calendar", () => {
+    expect(resolvePerson(va, "everyone")).toBe("me");
+    expect(resolvePerson(va, other.userId)).toBe("me");
+    expect(resolvePerson(manager, "everyone")).toBe("everyone");
+    expect(resolvePerson(manager, va.userId)).toBe(va.userId);
+  });
+});
+
+describe("calendarItems", () => {
+  it("shows my own week: my tasks, my meetings, my deadlines", async () => {
+    const items = await inOrg(() => calendarItems(va, WEEK));
+    expect(titles(items)).toEqual(
+      ["Deficiency response due: CILA license", "Draft copy", "Meeting: Late", "Meeting: Pat", "Renew IDPH"].sort(),
+    );
+    const meeting = items.find((i) => i.title === "Meeting: Pat")!;
+    expect(meeting).toMatchObject({ allDay: false, joinUrl: "https://zoom.example/j/1", href: expect.stringContaining("/leads?open=") });
+    const span = items.find((i) => i.title === "Draft copy")!;
+    expect(span).toMatchObject({ allDay: true, start: "2026-11-28", end: "2026-12-02" });
+  });
+
+  it("a staff member asking for everyone still gets only their own", async () => {
+    const items = await inOrg(() => calendarItems(other, { ...WEEK, person: "everyone" }));
+    expect(titles(items)).toEqual(["Deficiency response due: Oz's case", "Other's task"].sort());
+  });
+
+  it("a manager sees a teammate's calendar, or everyone's", async () => {
+    const vals = await inOrg(() => calendarItems(manager, { ...WEEK, person: va.userId }));
+    expect(titles(vals)).toEqual(titles(await inOrg(() => calendarItems(va, WEEK))));
+
+    const all = await inOrg(() => calendarItems(manager, { ...WEEK, person: "everyone" }));
+    expect(titles(all)).toEqual(
+      expect.arrayContaining(["Other's task", "Meeting: Unassigned", "Deficiency response due: Oz's case", "Renew IDPH"]),
+    );
+    expect(titles(all)).not.toContain("Archived task");
+  });
+
+  it("invoices: unpaid only, for invoice roles, never on a teammate's calendar", async () => {
+    const mine = await inOrg(() => calendarItems(accountant, { ...WEEK, layers: ["invoices"] }));
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ start: "2026-12-05", status: "Sent" });
+    const theirs = await inOrg(() => calendarItems(accountant, { ...WEEK, person: va.userId, layers: ["invoices"] }));
+    expect(theirs).toEqual([]);
+    const staff = await inOrg(() => calendarItems(va, { ...WEEK, layers: ["invoices"] }));
+    expect(staff).toEqual([]);
+  });
+
+  it("a single day finds a project task spanning it", async () => {
+    const day = await inOrg(() => calendarItems(va, { from: "2026-11-30", to: "2026-11-30" }));
+    expect(titles(day)).toEqual(["Draft copy"]);
+  });
+});

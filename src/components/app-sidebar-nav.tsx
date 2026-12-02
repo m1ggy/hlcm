@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { LucideIcon } from "lucide-react";
-import { LayoutList, KanbanSquare, CalendarDays, Building2, FolderKanban, Users, ClipboardList, UserCog, CheckSquare, Clock, Timer, Receipt, Settings, Inbox, MapPin, CalendarCheck, BarChart3, Sun, Wallet, NotebookPen, BookMarked, HeartHandshake, FolderOpen, MonitorSmartphone, Activity, Download } from "lucide-react";
+import { CalendarRange, LayoutList, KanbanSquare, CalendarDays, Building2, FolderKanban, Users, ClipboardList, UserCog, CheckSquare, Clock, Timer, Receipt, Settings, Inbox, MapPin, CalendarCheck, BarChart3, Sun, Wallet, NotebookPen, BookMarked, HeartHandshake, FolderOpen, MonitorSmartphone, Activity, Download } from "lucide-react";
 import {
   SidebarGroup,
   SidebarGroupLabel,
@@ -25,6 +25,9 @@ const LICENSING: NavLink[] = [
   { href: "/tasks", label: "My Tasks", icon: CheckSquare, tour: "nav-tasks" },
   { href: "/leads", label: "Leads", icon: CalendarCheck, tour: "nav-leads" },
 ];
+
+// Everything with a date, across licensing and projects (docs/calendar-plan.md).
+const CALENDAR_LINK: NavLink = { href: "/calendar", label: "Calendar", icon: CalendarRange, tour: "nav-calendar" };
 
 // Not tied to licensing: forms serve intake, reports, applications and more
 // (docs/forms-plan.md).
@@ -112,6 +115,8 @@ export function AppSidebarNav({
       { href: "/work/summary", label: "This week", icon: CalendarDays, tour: "nav-work-summary" },
       { href: "/work", label: "Projects", icon: LayoutList, tour: "nav-work" },
       ...(isWorkTeam ? [{ href: "/work/my", label: "My tasks", icon: CheckSquare, tour: "nav-work-my" }] : []),
+      // docs/calendar-plan.md — the team's project tasks by date.
+      ...(isWorkTeam ? [CALENDAR_LINK] : []),
       // Our staff guide (docs/staff-guide.md) — for our team here, never the client's people.
       ...(isWorkTeam ? [{ href: "/staff-guide", label: "Staff guide", icon: BookMarked, tour: "nav-staff-guide" }] : []),
     ];
@@ -156,6 +161,7 @@ export function AppSidebarNav({
     if (isAdmin) general.push({ href: "/admin", label: "Admin", icon: UserCog, tour: "nav-admin" });
 
     groups = [
+      { links: [CALENDAR_LINK] },
       { label: "Licensing", links: LICENSING },
       { label: "Tasks", links: tasks },
       { label: "General", links: GENERAL },
