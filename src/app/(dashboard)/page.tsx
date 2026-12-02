@@ -14,6 +14,10 @@ import { SetupChecklist } from "@/components/dashboard/setup-checklist";
 import { getSetupChecklist } from "@/lib/setup-checklist";
 import { getCareVisitAlerts } from "@/lib/actions/visits";
 import { CareVisitsTodayCard } from "@/components/visits/care-visits-today-card";
+import { UpNextCard } from "@/components/calendar/up-next-card";
+import { calendarActor } from "@/lib/calendar-session";
+import { layersFor, upNext } from "@/lib/calendar";
+import { zonedToday } from "@/lib/calendar-dates";
 
 function StatCard({ href, label, count }: { href: string; label: string; count: number }) {
   return (
@@ -31,6 +35,13 @@ function StatCard({ href, label, count }: { href: string; label: string; count: 
   );
 }
 
+// The rest of today from the calendar (docs/calendar-plan.md, Phase 3).
+async function loadUpNext(now: Date) {
+  const actor = await calendarActor();
+  if (layersFor(actor).length === 0) return null;
+  return { ...(await upNext(actor, zonedToday(actor.timeZone, now), now)), timeZone: actor.timeZone };
+}
+
 export default async function HomePage() {
   // Not a page a Caregiver would ever navigate to on purpose (no "Home"
   // link in their sidebar — see CAREGIVER_LINKS in app-sidebar-nav.tsx),
@@ -43,7 +54,8 @@ export default async function HomePage() {
   const session = await auth();
   if (!session?.user) return null;
 
-  const [projectCount, clientCount, applicationCount, stats, applicationAlerts, mcoAlerts, licenseAlerts, setupSteps, careAlerts] = await Promise.all([
+  const now = new Date();
+  const [projectCount, clientCount, applicationCount, stats, applicationAlerts, mcoAlerts, licenseAlerts, setupSteps, careAlerts, upcoming] = await Promise.all([
     db.project.count({ where: { active: true } }),
     db.client.count({ where: { active: true } }),
     db.application.count({ where: { ...applicationVisibilityFilter(session), active: true } }),
@@ -54,8 +66,11 @@ export default async function HomePage() {
     // Only the owner sets the workspace up (Organization/Integrations are owner-only).
     session.user.role === "OWNER" ? getSetupChecklist() : null,
     getCareVisitAlerts(),
+    loadUpNext(now),
   ]);
   const showCareCard = careAlerts.scheduledToday > 0 || careAlerts.openIncidents.length > 0;
+
+
 
   return (
     <div className="space-y-6">
@@ -64,6 +79,7 @@ export default async function HomePage() {
         <p className="text-muted-foreground">Role: {session.user.role}</p>
       </div>
       {setupSteps && <SetupChecklist steps={setupSteps} />}
+      {upcoming && <UpNextCard {...upcoming} now={now} />}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard href="/projects" label="Projects" count={projectCount} />
         <StatCard href="/clients" label="Clients" count={clientCount} />

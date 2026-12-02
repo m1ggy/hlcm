@@ -34,6 +34,17 @@ How it differs from this plan:
 - Esc cancels a drag.
 - "Mark done" in the details panel and creating a task from the new-event popover were not built.
 
+**Phase 3 built 2026-12-02** on branch `calendar`. The code:
+- `visitShifts` and `selectUpNext`/`upNext` in src/lib/calendar.ts
+- src/components/calendar/up-next-card.tsx, shown on the dashboard (`/`)
+
+How it differs from this plan:
+- The visits layer is management-only, the same people who can view others' calendars. Visits are about other people, so a staff member's "Me" view would always be empty.
+- Managers can pick a caregiver in the person filter.
+- Shifts are read in the caregiver's own timezone, and overnight shifts run past midnight.
+- In a tasks-only workspace with care turned on, the Calendar sidebar link still shows only for the managing company's team.
+- "Up next" is on the full workspace's dashboard only, not on `/work/summary`.
+
 **Decided (2026-11-30):** show both CRM items and the user's own events; layers are
 one click to toggle; Google/Outlook sync is a later phase, not v1.
 

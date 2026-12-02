@@ -1,7 +1,7 @@
 // Types and labels shared by the calendar's server data (src/lib/calendar.ts)
 // and its client grid — no server imports, safe in the browser.
 
-export const CALENDAR_LAYERS = ["events", "tasks", "work", "meetings", "deadlines", "invoices"] as const;
+export const CALENDAR_LAYERS = ["events", "tasks", "work", "meetings", "deadlines", "visits", "invoices"] as const;
 export type CalendarLayer = (typeof CALENDAR_LAYERS)[number];
 
 export const CALENDAR_LAYER_LABELS: Record<CalendarLayer, string> = {
@@ -10,6 +10,7 @@ export const CALENDAR_LAYER_LABELS: Record<CalendarLayer, string> = {
   work: "Project tasks",
   meetings: "Meetings",
   deadlines: "Deadlines",
+  visits: "Caregiver visits",
   invoices: "Invoices due",
 };
 

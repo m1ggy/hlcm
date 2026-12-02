@@ -16,5 +16,6 @@ export async function calendarActor(): Promise<CalendarActor> {
     timeZone: me?.timezone || org.timezone || DEFAULT_TIMEZONE,
     orgKind: org.kind,
     isAssigned: Boolean(session.user.isAssigned),
+    careEnabled: org.careEnabled,
   };
 }

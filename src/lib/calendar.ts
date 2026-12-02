@@ -1,8 +1,9 @@
 import { db } from "@/lib/db";
 import { applicationVisibilityFilter, canAccessInvoices, isManagement } from "@/lib/rbac";
-import { dayRangeToInstants } from "@/lib/time-entries";
+import { dayRangeToInstants, effectiveTimezone, zonedInputToISOString } from "@/lib/time-entries";
 import { taskWhere, workScope } from "@/lib/work";
-import { addDays } from "@/lib/calendar-dates";
+import { addDays, daysBetween, weekday } from "@/lib/calendar-dates";
+import { hasCare } from "@/lib/workspace-kind";
 import { eventsInRange } from "@/lib/calendar-events";
 import type { CalendarItem, CalendarLayer } from "@/lib/calendar-shared";
 
@@ -22,6 +23,8 @@ export type CalendarActor = {
   orgKind: "FULL" | "TASKS";
   /** A linked account (a managing company's person) — decides the project-task scope. */
   isAssigned: boolean;
+  /** A tasks-only workspace with clients and caregivers turned on (full workspaces always have them). */
+  careEnabled?: boolean;
 };
 
 /** "me", "everyone", or a user id. */
@@ -31,14 +34,23 @@ const CRM_ROLES = ["DEVELOPER", "OWNER", "ADMIN", "ACCOUNTANT", "MANAGER", "STAF
 
 /** Which layers this person can see in this workspace — the rest are hidden, not just off. */
 export function layersFor(actor: CalendarActor): CalendarLayer[] {
-  if (actor.role === "CAREGIVER") return [];
+  if (actor.role === "CAREGIVER" || actor.role === "CLIENT") return [];
   const scope = workScope({ userId: actor.userId, role: actor.role, isAssigned: actor.isAssigned, orgKind: actor.orgKind });
   const work = scope.side === "team";
-  if (actor.orgKind === "TASKS") return work ? ["events", "work"] : [];
+  // Visits are the care office's: scheduled shifts are about other people,
+  // so only those who may look at other people's calendars get the layer.
+  const visits = hasCare({ kind: actor.orgKind, careEnabled: actor.careEnabled }) && canViewOthers(actor.role);
+  if (actor.orgKind === "TASKS") {
+    const layers: CalendarLayer[] = [];
+    if (work) layers.push("work");
+    if (visits) layers.push("visits");
+    return layers.length ? ["events", ...layers] : [];
+  }
   if (!CRM_ROLES.includes(actor.role)) return [];
   const layers: CalendarLayer[] = ["events", "tasks"];
   if (work) layers.push("work");
   layers.push("meetings", "deadlines");
+  if (visits) layers.push("visits");
   if (canAccessInvoices(actor.role)) layers.push("invoices");
   return layers;
 }
@@ -117,6 +129,8 @@ export async function calendarItems(
           return meetings(who, instants.from, instants.to);
         case "deadlines":
           return deadlines(actor, who, dayFrom, dayTo);
+        case "visits":
+          return visitShifts(actor, who, opts.from, opts.to, instants.from, instants.to);
         case "invoices":
           // Invoices belong to the company, not a person: not on a teammate's calendar.
           return who === null || who === actor.userId ? invoices(dayFrom, dayTo) : Promise.resolve([]);
@@ -321,6 +335,64 @@ async function deadlines(actor: CalendarActor, who: string | null, from: Date, t
   ];
 }
 
+/**
+ * Weekly visit shifts, drawn on every matching day. A shift's weekday and
+ * minutes are wall-clock in the caregiver's own timezone (VisitShift), so
+ * each one becomes real instants there, then lands wherever that falls for
+ * the viewer. One day either side is checked so a shift near midnight in
+ * another zone isn't missed.
+ */
+async function visitShifts(actor: CalendarActor, who: string | null, fromDay: string, toDay: string, from: Date, to: Date): Promise<CalendarItem[]> {
+  const shifts = await db.visitShift.findMany({
+    where: { careRecipient: { active: true }, caregiver: { active: true }, ...(who ? { caregiverId: who } : {}) },
+    select: {
+      id: true,
+      weekday: true,
+      startMinute: true,
+      endMinute: true,
+      caregiver: { select: { id: true, name: true, timezone: true } },
+      careRecipient: { select: { id: true, name: true, clientId: true } },
+    },
+    take: 2000,
+  });
+  const days = daysBetween(addDays(fromDay, -1), addDays(toDay, 1));
+  const at = (day: string, minute: number, tz: string) => {
+    const extra = Math.floor(minute / (24 * 60));
+    const m = minute % (24 * 60);
+    const hh = String(Math.floor(m / 60)).padStart(2, "0");
+    const mm = String(m % 60).padStart(2, "0");
+    return new Date(zonedInputToISOString(`${addDays(day, extra)}T${hh}:${mm}`, tz));
+  };
+  const items: CalendarItem[] = [];
+  for (const s of shifts) {
+    const tz = effectiveTimezone(s.caregiver.timezone);
+    // An end at or before the start runs past midnight.
+    const endMinute = s.endMinute > s.startMinute ? s.endMinute : s.endMinute + 24 * 60;
+    for (const day of days) {
+      if (weekday(day) !== s.weekday) continue;
+      const start = at(day, s.startMinute, tz);
+      const end = at(day, endMinute, tz);
+      if (end < from || start > to) continue;
+      items.push({
+        id: `visit:${s.id}:${day}`,
+        layer: "visits",
+        title: `Visit: ${s.careRecipient.name}`,
+        context: s.caregiver.name,
+        allDay: false,
+        start: start.toISOString(),
+        end: end.toISOString(),
+        href: actor.orgKind === "TASKS" ? `/care-recipients?open=${s.careRecipient.id}` : s.careRecipient.clientId ? `/clients/${s.careRecipient.clientId}#care-recipients` : "/care-recipients",
+        joinUrl: null,
+        people: [{ id: s.caregiver.id, name: s.caregiver.name }],
+        status: "Scheduled",
+        done: false,
+        editable: false,
+      });
+    }
+  }
+  return items;
+}
+
 async function invoices(from: Date, to: Date): Promise<CalendarItem[]> {
   const rows = await db.invoice.findMany({
     where: { dueDate: { gte: from, lt: to }, status: { in: ["SENT", "PARTIALLY_PAID", "OVERDUE"] } },
@@ -344,17 +416,40 @@ async function invoices(from: Date, to: Date): Promise<CalendarItem[]> {
   }));
 }
 
-/** People a manager can pick in the person filter: the team side, no clients/caregivers/support. */
+/** People a manager can pick in the person filter: the team side, plus caregivers when visits are on. */
 export async function calendarPeople(actor: CalendarActor) {
   if (!canViewOthers(actor.role)) return [];
-  return db.user.findMany({
+  const withCaregivers = layersFor(actor).includes("visits");
+  const people = await db.user.findMany({
     where: {
       active: true,
       isSupport: false,
-      role: { notIn: ["CLIENT", "CAREGIVER"] },
-      ...(actor.orgKind === "TASKS" ? { assignedFromUserId: { not: null } } : {}),
+      OR: [
+        { role: { notIn: ["CLIENT", "CAREGIVER"] }, ...(actor.orgKind === "TASKS" ? { assignedFromUserId: { not: null } } : {}) },
+        ...(withCaregivers ? [{ role: "CAREGIVER" as const, assignedFromUserId: null }] : []),
+      ],
     },
     orderBy: { name: "asc" },
-    select: { id: true, name: true },
+    select: { id: true, name: true, role: true },
   });
+  return people.map((p) => ({ id: p.id, name: p.role === "CAREGIVER" ? `${p.name} (caregiver)` : p.name }));
+}
+
+/**
+ * The home page's "Up next" (Phase 3): what's left of my day — timed items
+ * not over yet (soonest first) and today's open all-day items. Uses the same
+ * calendarItems as the page, so they always agree.
+ */
+export function selectUpNext(items: CalendarItem[], now: Date, today: string, limit = 3) {
+  const nowMs = now.getTime();
+  const timed = items
+    .filter((i) => !i.allDay && Date.parse(i.end ?? i.start) > nowMs)
+    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  const dueToday = items.filter((i) => i.allDay && !i.done && i.start <= today && (i.end ?? i.start) >= today);
+  return { next: timed.slice(0, limit), moreTimed: Math.max(0, timed.length - limit), dueToday };
+}
+
+export async function upNext(actor: CalendarActor, today: string, now = new Date()) {
+  const items = await calendarItems(actor, { from: today, to: today, person: "me" });
+  return selectUpNext(items, now, today);
 }

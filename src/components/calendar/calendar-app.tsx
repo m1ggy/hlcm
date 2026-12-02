@@ -39,6 +39,7 @@ const LAYER_STYLES: Record<CalendarLayer, { dot: string; chip: string }> = {
   work: { dot: "bg-violet-500", chip: "border-violet-500 bg-violet-100 text-violet-950 dark:bg-violet-950 dark:text-violet-100" },
   meetings: { dot: "bg-emerald-500", chip: "border-emerald-500 bg-emerald-100 text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100" },
   deadlines: { dot: "bg-red-500", chip: "border-red-500 bg-red-100 text-red-950 dark:bg-red-950 dark:text-red-100" },
+  visits: { dot: "bg-cyan-500", chip: "border-cyan-500 bg-cyan-100 text-cyan-950 dark:bg-cyan-950 dark:text-cyan-100" },
   invoices: { dot: "bg-amber-500", chip: "border-amber-500 bg-amber-100 text-amber-950 dark:bg-amber-950 dark:text-amber-100" },
 };
 

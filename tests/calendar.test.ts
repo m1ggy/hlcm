@@ -22,7 +22,7 @@ vi.mock("@/lib/rbac", () => {
 import { systemPrisma as prisma } from "@/lib/prisma";
 import { runAsTenant, tenantDb } from "@/lib/db";
 import { forgetOrg } from "@/lib/tenant";
-import { calendarItems, layersFor, resolvePerson, type CalendarActor } from "@/lib/calendar";
+import { calendarItems, layersFor, resolvePerson, selectUpNext, type CalendarActor, type CalendarItem } from "@/lib/calendar";
 import { addMonths, viewRange, zonedDayAndMinutes } from "@/lib/calendar-dates";
 import { createEvent, deleteEvent, moveEvent, updateEvent } from "@/lib/calendar-events";
 
@@ -35,6 +35,7 @@ let va: CalendarActor;
 let other: CalendarActor;
 let manager: CalendarActor;
 let accountant: CalendarActor;
+let caregiverId = "";
 
 beforeAll(async () => {
   await prisma.organization.deleteMany({ where: { id: { in: [ORG.id, TASKS_ORG.id] } } });
@@ -99,6 +100,14 @@ beforeAll(async () => {
     data: { name: "Oz's case", clientId: client.id, assignedUserId: o.id, createdById: m.id, deficiencyResponseDueDate: new Date("2026-12-01") },
   });
 
+  // Visits: a caregiver in New York, Thursdays 9–11am their time, and
+  // Fridays 10pm–2am (overnight).
+  const gabe = await t.user.create({ data: { name: "Gabe Caregiver", email: "gabe@calendar.test", passwordHash: "x", role: "CAREGIVER", timezone: "America/New_York" } });
+  caregiverId = gabe.id;
+  const recipient = await t.careRecipient.create({ data: { name: "Mrs. Lee", clientId: client.id, createdById: m.id } });
+  await t.visitShift.create({ data: { careRecipientId: recipient.id, caregiverId: gabe.id, weekday: 4, startMinute: 9 * 60, endMinute: 11 * 60, createdById: m.id } });
+  await t.visitShift.create({ data: { careRecipientId: recipient.id, caregiverId: gabe.id, weekday: 5, startMinute: 22 * 60, endMinute: 2 * 60, createdById: m.id } });
+
   // An unpaid invoice due Dec 5, and a paid one.
   await t.invoice.create({ data: { clientId: client.id, status: "SENT", dueDate: new Date("2026-12-05"), createdById: a.id } });
   await t.invoice.create({ data: { clientId: client.id, status: "PAID", dueDate: new Date("2026-12-05"), createdById: a.id } });
@@ -126,6 +135,9 @@ describe("calendar dates", () => {
 describe("layers", () => {
   it("depend on the workspace and role", () => {
     expect(layersFor(va)).toEqual(["events", "tasks", "work", "meetings", "deadlines"]);
+    expect(layersFor(manager)).toEqual(["events", "tasks", "work", "meetings", "deadlines", "visits"]);
+    expect(layersFor({ ...manager, orgKind: "TASKS", isAssigned: true })).toEqual(["events", "work"]);
+    expect(layersFor({ ...manager, orgKind: "TASKS", isAssigned: true, careEnabled: true })).toEqual(["events", "work", "visits"]);
     expect(layersFor(accountant)).toContain("invoices");
     expect(layersFor({ ...va, role: "CAREGIVER" })).toEqual([]);
     expect(layersFor({ ...va, orgKind: "TASKS", isAssigned: true })).toEqual(["events", "work"]);
@@ -161,7 +173,7 @@ describe("calendarItems", () => {
 
   it("a manager sees a teammate's calendar, or everyone's", async () => {
     const vals = await inOrg(() => calendarItems(manager, { ...WEEK, person: va.userId }));
-    const notEvents = ["tasks", "work", "meetings", "deadlines"] as const;
+    const notEvents = ["tasks", "work", "meetings", "deadlines", "visits"] as const;
     expect(titles(vals)).toEqual(titles(await inOrg(() => calendarItems(va, { ...WEEK, layers: [...notEvents] }))));
 
     const all = await inOrg(() => calendarItems(manager, { ...WEEK, person: "everyone" }));
@@ -229,5 +241,58 @@ describe("own events (Phase 2)", () => {
   it("rejects an event that ends before it starts, or has no title", async () => {
     await expect(inOrg(() => createEvent(va, { title: "Oops", allDay: false, startDay: "2026-12-03", endDay: "2026-12-03", startTime: "10:00", endTime: "09:00" }))).rejects.toThrow(/ends before/);
     await expect(inOrg(() => createEvent(va, { title: "  ", allDay: true, startDay: "2026-12-03", endDay: "2026-12-03" }))).rejects.toThrow(/title/);
+  });
+});
+
+describe("caregiver visits (Phase 3)", () => {
+  it("weekly shifts land on each matching day, in the caregiver's timezone", async () => {
+    const visits = await inOrg(() => calendarItems(manager, { ...WEEK, person: caregiverId, layers: ["visits"] }));
+    expect(visits).toHaveLength(2);
+    const [thu, fri] = visits;
+    // 9am New York = 8am Chicago.
+    expect(zonedDayAndMinutes(thu.start, TZ)).toEqual({ day: "2026-12-03", minutes: 8 * 60 });
+    expect(thu).toMatchObject({ title: "Visit: Mrs. Lee", context: "Gabe Caregiver", editable: false });
+    // Overnight: Friday 9pm → Saturday 1am Chicago.
+    expect(zonedDayAndMinutes(fri.start, TZ)).toEqual({ day: "2026-12-04", minutes: 21 * 60 });
+    expect(zonedDayAndMinutes(fri.end!, TZ)).toEqual({ day: "2026-12-05", minutes: 60 });
+  });
+
+  it("are on everyone's view, not on a staff member's", async () => {
+    const all = await inOrg(() => calendarItems(manager, { ...WEEK, person: "everyone", layers: ["visits"] }));
+    expect(all).toHaveLength(2);
+    expect(await inOrg(() => calendarItems(va, { ...WEEK, person: "everyone", layers: ["visits"] }))).toEqual([]);
+  });
+
+  it("a month spans every matching week", async () => {
+    const month = viewRange("month", "2026-12-15");
+    const visits = await inOrg(() => calendarItems(manager, { ...month, person: caregiverId, layers: ["visits"] }));
+    // Five Thursdays and five Fridays in Nov 29 – Jan 2.
+    expect(visits).toHaveLength(10);
+  });
+});
+
+describe("up next (Phase 3)", () => {
+  const item = (id: string, over: Partial<CalendarItem>): CalendarItem => ({
+    id, layer: "meetings", title: id, context: null, allDay: false, start: "", end: null, href: "/", joinUrl: null, people: [], status: null, done: false, editable: false, ...over,
+  });
+  it("keeps what isn't over yet, soonest first, and today's open all-day items", () => {
+    const now = new Date("2026-12-02T16:00:00Z");
+    const { next, moreTimed, dueToday } = selectUpNext(
+      [
+        item("later", { start: "2026-12-02T20:00:00Z", end: "2026-12-02T20:30:00Z" }),
+        item("over", { start: "2026-12-02T14:00:00Z", end: "2026-12-02T15:00:00Z" }),
+        item("now", { start: "2026-12-02T15:45:00Z", end: "2026-12-02T16:15:00Z" }),
+        item("soon", { start: "2026-12-02T17:00:00Z", end: "2026-12-02T17:30:00Z" }),
+        item("last", { start: "2026-12-02T22:00:00Z", end: "2026-12-02T22:30:00Z" }),
+        item("due", { layer: "tasks", allDay: true, start: "2026-12-02" }),
+        item("done", { layer: "tasks", allDay: true, start: "2026-12-02", done: true }),
+        item("span", { layer: "work", allDay: true, start: "2026-11-30", end: "2026-12-04" }),
+      ],
+      now,
+      "2026-12-02",
+    );
+    expect(next.map((i) => i.id)).toEqual(["now", "soon", "later"]);
+    expect(moreTimed).toBe(1);
+    expect(dueToday.map((i) => i.id)).toEqual(["due", "span"]);
   });
 });
