@@ -1,25 +1,20 @@
 import { serverNow } from "./clock";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { powerMonitor } from "electron";
 import { buildIntervals, domainOf, INTERVAL_MS, MAX_TICK_MS, TICK_MS, type Tick } from "./activity";
-import { NoInputWatch } from "./idle";
 import { captureScreens } from "./capture";
 import type { QueueItem } from "./queue";
 
 // Runs only while this device's session is open on the server. Every 5 s
 // it records which window is in front; every 30 min it closes an interval
 // and queues it; once per 30-min window it takes a screenshot at a random
-// moment. It reads the OS idle time only to clock the person out after the
-// no-input limit (2 hours) — never keyboard or mouse input itself
+// moment. It never reads keyboard or mouse input
 // (docs/activity-monitoring-plan.md, scope v2).
 
 export type Session = { timeEntryId: string; clockIn: number };
 
 export type TrackerEvents = {
   enqueue: (item: QueueItem) => void;
-  /** No input for the limit: clock out at `since`, when input stopped. */
-  noInput: (since: number) => void;
   screenshotTaken: (at: number) => void;
   log: (message: string) => void;
 };
@@ -52,8 +47,6 @@ export class Tracker {
   private lastTickAt = 0;
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
-  private watch = new NoInputWatch();
-  private noInputLimitSec = 120 * 60;
   private windowIndex = -1;
   private shotAt = 0;
   private shotTaken = false;
@@ -64,10 +57,6 @@ export class Tracker {
     return this.session;
   }
 
-  /** From the server's clock state (autoClockOutIdleMinutes). */
-  setNoInputLimit(minutes: number) {
-    if (Number.isFinite(minutes) && minutes > 0) this.noInputLimitSec = minutes * 60;
-  }
 
   start(session: Session) {
     if (this.session?.timeEntryId === session.timeEntryId) return;
@@ -77,7 +66,6 @@ export class Tracker {
     this.sliceStart = Math.max(session.clockIn, now - MAX_TICK_MS);
     this.lastTickAt = this.sliceStart;
     this.ticks = [];
-    this.watch.reset();
     this.windowIndex = -1;
     this.planWindow(now);
     this.timer = setInterval(() => void this.tick(), TICK_MS);
@@ -96,7 +84,6 @@ export class Tracker {
     this.flush(Math.max(endAt, this.sliceStart));
     this.events.log(`tracker: stopped ${this.session.timeEntryId}`);
     this.session = null;
-    this.watch.reset();
   }
 
   private planWindow(now: number) {
@@ -117,12 +104,6 @@ export class Tracker {
     this.ticking = true;
     try {
       const now = serverNow();
-      const since = this.watch.update(now, powerMonitor.getSystemIdleTime(), this.noInputLimitSec);
-      if (since !== null) {
-        this.events.noInput(Math.max(since, this.session.clockIn));
-        return;
-      }
-
       const sample = await sampleWindow();
       if (!this.session) return;
       const sec = Math.min(now - this.lastTickAt, MAX_TICK_MS) / 1000;

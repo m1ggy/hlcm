@@ -46,7 +46,7 @@ import { fitToSession } from "@/lib/agent-sessions";
 
 // Activity monitoring scope v2 (docs/activity-monitoring-plan.md): per
 // workspace, add-on + switch, never linked accounts, tokens bound to their
-// workspace, no keyboard/mouse data, 2-hour no-input clock-out.
+// workspace, no keyboard/mouse data.
 
 const HOME = { id: "org_am_home", slug: "am-home", name: "Managing Co" };
 const CLIENT = { id: "org_am_client", slug: "am-client", name: "Client Co" };
@@ -191,7 +191,7 @@ describe("clocking and tracking from the app", () => {
 
     const state = await (await runAsTenant(HOME, () => me(new Request("http://test.local/api/agent/me", { headers: { authorization: `Bearer ${token}` } })))).json();
     expect(state.policy.text).toMatch(/never records keyboard or mouse input/);
-    expect(state.autoClockOutIdleMinutes).toBe(120);
+    expect(state.autoClockOutIdleMinutes).toBe(365 * 24 * 60);
     const accepted = await runAsTenant(HOME, () => consent(post({ policyVersion: state.policy.version }, token)));
     expect(accepted.status).toBe(200);
 
@@ -251,7 +251,7 @@ describe("clocking and tracking from the app", () => {
     expect(row.start.getTime()).toBeGreaterThanOrEqual(open.clockIn.getTime());
   });
 
-  it("the no-input clock-out ends the session when input stopped, marked automatic", async () => {
+  it("an older app's back-dated clock-out ends the session then, marked automatic", async () => {
     const open = await tenantDb(HOME.id).timeEntry.findUniqueOrThrow({ where: { id: entryId } });
     const at = new Date(open.clockIn.getTime() + 1);
     const res = await runAsTenant(HOME, () => clock(post({ action: "out", at: at.toISOString() }, token)));

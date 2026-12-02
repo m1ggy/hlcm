@@ -17,7 +17,7 @@ While you are clocked in through the Carenela desktop app, the app records:
 • A screenshot of all your screens, once every 30 minutes at a random moment.
 • Which app is in front, its window title and, for supported browsers on Mac, the website's domain.
 
-It never records keyboard or mouse input or what you type. If there is no keyboard or mouse input for 2 hours, you are clocked out automatically at the moment input stopped.
+It never records keyboard or mouse input or what you type.
 
 Nothing is recorded while you are clocked out or on a break.
 

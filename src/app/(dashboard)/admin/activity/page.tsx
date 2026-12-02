@@ -28,7 +28,7 @@ export default async function ActivityPage({ searchParams }: { searchParams: Pro
           <PageInfoButton title="Activity">
             <p>
               What the desktop app recorded for this workspace&apos;s own staff: who is working now, screenshots, and the apps and
-              sites they used. It never records keyboard or mouse input; after 2 hours with none, it clocks the person out. Only the
+              sites they used. It never records keyboard or mouse input. Only the
               owner (and developers) can see this page. Each person can see their own data under Time &gt; My activity.
             </p>
             <p>

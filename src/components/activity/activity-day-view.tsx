@@ -69,7 +69,7 @@ export function ActivityDayView({ day, canDelete }: { day: ActivityDay; canDelet
               {e.autoClosed && (
                 <Badge
                   variant="destructive"
-                  title="Clocked out automatically: no keyboard or mouse input for 2 hours, or the app stopped responding for 15 minutes"
+                  title="Clocked out automatically (a rule that has since been removed)"
                 >
                   Auto clocked out
                 </Badge>

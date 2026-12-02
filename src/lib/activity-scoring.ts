@@ -108,8 +108,8 @@ export function percent(part: number, whole: number): number | null {
 }
 
 /**
- * Clips an interval to its session. The 2-hour no-input clock-out is
- * back-dated, so an interval already uploaded can run past it; app seconds
+ * Clips an interval to its session. A back-dated clock-out (older apps'
+ * no-input clock-out) can end before an interval already uploaded; app seconds
  * are scaled down by the share of the interval that's kept.
  */
 export function clipInterval(interval: IntervalInput, session: { clockIn: Date; clockOut: Date | null }, now = new Date()): IntervalInput | null {

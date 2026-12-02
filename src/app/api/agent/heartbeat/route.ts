@@ -27,9 +27,9 @@ async function desktopAlerts(userId: string) {
 }
 
 /**
- * Sent once a minute while the app runs. Keeps this device's open session
- * alive (see closeSilentAgentSessions) and hands back the current clock
- * state, so the app notices a web clock-out or a server auto clock-out.
+ * Sent once a minute while the app runs. Records when this device's open
+ * session last checked in (the "App not responding" badge) and hands back
+ * the current clock state, so the app notices a web clock-out.
  * Also carries the person's unread action-needed notifications, which the
  * app shows as desktop notifications.
  */

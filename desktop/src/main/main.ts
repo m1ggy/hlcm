@@ -25,8 +25,7 @@ import { clearAuth, rootDomain, loadAuth, loadSettings, log, queueKey, saveAuth,
 
 // Carenela: tray app for office staff. Clock in/out here; while
 // clocked in it records the window in front and screenshots (see
-// tracker.ts), clocks out after 2 hours with no input, and
-// uploads them through an encrypted offline queue (queue.ts). The server
+// tracker.ts), and uploads them through an encrypted offline queue (queue.ts). The server
 // is the source of truth for the clock: every action and the once-a-minute
 // heartbeat return the current state, and tracking follows it.
 
@@ -51,7 +50,6 @@ let lastError: string | null = null;
 let lastScreenshotAt: number | null = null;
 let updater: Updater;
 let mfaChallenge: { serverUrl: string; challenge: string } | null = null;
-let pendingAutoOut: number | null = null;
 const breakWatch = new BreakReturnWatch();
 const alertInbox = new AlertInbox();
 /**
@@ -348,13 +346,12 @@ function applyClockState(state: ClockState) {
   me = me ? { ...me, ...state } : me;
   // Break ended somewhere else (the web, the panel): the question is moot.
   if (state.status !== "ON_BREAK" && (breakPrompt || windows.welcome)) dismissBreakPrompt();
-  tracker.setNoInputLimit(state.autoClockOutIdleMinutes);
   const entry = state.openEntry;
   if (entry?.trackingThisDevice) {
     tracker.start({ timeEntryId: entry.id, clockIn: Date.parse(entry.clockIn) });
   } else if (wasTracking) {
     tracker.stop();
-    notify("Your clock was stopped on the server (clocked out on the web, or this computer was offline or asleep for 15+ minutes).");
+    notify("You were clocked out on the web.");
   }
   broadcast();
 }
@@ -460,28 +457,6 @@ async function runClock(action: ClockAction, at?: number): Promise<{ ok: boolean
     handleError(error, `clock ${action}`);
     return { ok: false, error: lastError ?? "Failed" };
   }
-}
-
-// ---------------------------------------------------------------------------
-// No-input clock-out
-// ---------------------------------------------------------------------------
-
-/** 2 hours with no keyboard or mouse input: clock out back when input stopped, retrying while offline. */
-async function autoClockOut(since: number) {
-  pendingAutoOut ??= since;
-  const at = pendingAutoOut;
-  const result = await runClock("out", at);
-  if (result.ok) {
-    pendingAutoOut = null;
-    notify(`Clocked out at ${new Date(at).toLocaleTimeString()}: no keyboard or mouse input for 2 hours. Clock in again to keep working.`);
-  } else if (!online) {
-    setTimeout(() => void autoClockOut(at), 30_000);
-  } else {
-    // Server refused (e.g. already clocked out elsewhere): nothing to retry.
-    pendingAutoOut = null;
-    tracker.stop(at);
-  }
-  broadcast();
 }
 
 // ---------------------------------------------------------------------------
@@ -761,7 +736,6 @@ if (!app.requestSingleInstanceLock()) {
         queue.enqueue(item);
         broadcast();
       },
-      noInput: (since) => void autoClockOut(since),
       screenshotTaken: (at) => {
         lastScreenshotAt = at;
         broadcast();

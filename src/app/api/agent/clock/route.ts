@@ -7,8 +7,8 @@ import { clockInFor, clockOutFor, endBreakFor, endBreakForDayFor, startBreakFor 
 
 const body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("in") }),
-  // `at`: the 2-hour no-input auto clock-out ends the session when input
-  // stopped. Omitted = now.
+  // `at`: back-dated clock-out, sent by desktop apps up to 0.5.1 for the
+  // (now removed) 2-hour no-input clock-out. Omitted = now.
   z.object({ action: z.literal("out"), at: z.iso.datetime().optional() }),
   z.object({ action: z.literal("break-start") }),
   // `at`: when the person came back to the computer, from the welcome-back

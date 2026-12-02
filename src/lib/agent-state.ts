@@ -2,8 +2,12 @@ import { db } from "@/lib/db";
 import { findOpenBreak, findOpenEntry } from "@/lib/time-clock";
 import { currentMonitoring } from "@/lib/activity-monitoring";
 
-/** No keyboard or mouse input for this long and the app clocks the person out (scope v2). */
-export const AUTO_CLOCK_OUT_IDLE_MINUTES = 120;
+/**
+ * The 2-hour no-input auto clock-out is gone. Desktop apps up to 0.5.1 still
+ * read this and clock out after this many idle minutes (they ignore 0), so
+ * it's set out of reach (a year). Newer apps ignore it.
+ */
+export const AUTO_CLOCK_OUT_IDLE_MINUTES = 365 * 24 * 60;
 
 /** Whether this user has accepted this policy version. */
 export async function hasConsent(userId: string, policyVersion: string) {
@@ -17,7 +21,7 @@ export async function hasConsent(userId: string, policyVersion: string) {
 /**
  * What the desktop app needs to render its tray and decide whether to keep
  * tracking. Returned by /me, /clock and /heartbeat, so a clock-out made on
- * the web (or a server auto clock-out) reaches the app within a minute.
+ * the web reaches the app within a minute.
  * `trackingThisDevice` is false when the open session belongs to another
  * device or the web clock: the app shows it but doesn't capture.
  */

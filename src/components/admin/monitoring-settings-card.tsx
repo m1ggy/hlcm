@@ -49,8 +49,7 @@ export function MonitoringSettingsCard({
       <CardContent className="space-y-4 text-sm">
         <p className="text-muted-foreground">
           Your staff install the desktop app and clock in from it. While they&apos;re clocked in it takes a screenshot every 30
-          minutes and records which apps and sites they use. It never records keyboard or mouse input; after 2 hours without any, it
-          clocks them out. Only you see their activity, under{" "}
+          minutes and records which apps and sites they use. It never records keyboard or mouse input. Only you see their activity, under{" "}
           <Link href="/admin/activity" className="underline">
             Admin &gt; Activity
           </Link>

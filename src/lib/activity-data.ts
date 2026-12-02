@@ -132,7 +132,7 @@ export type TeamRow = {
   requireDesktopClock: boolean;
   workedSec: number;
   score: ScoreSummary;
-  /** stale: the app hasn't checked in for 3+ minutes (offline or closed; auto clock-out at 15). */
+  /** stale: the app hasn't checked in for 3+ minutes (offline, asleep or closed). */
   open: { since: string; source: string; deviceName: string | null; stale: boolean; onBreak: boolean } | null;
   devices: number;
   lastSeenAt: string | null;

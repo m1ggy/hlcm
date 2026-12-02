@@ -146,8 +146,7 @@ export default async function DesktopAppPage() {
             when there&apos;s a new version; install it the same way as the first time.
           </p>
           <p>
-            If the computer has no keyboard or mouse input for 2 hours, the app clocks you out from when the input stopped. You can
-            see everything it recorded under{" "}
+            You can see everything it recorded under{" "}
             <Link href="/time/activity" className="text-primary hover:underline">
               My activity
             </Link>

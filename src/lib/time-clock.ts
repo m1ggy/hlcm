@@ -138,8 +138,8 @@ export async function clockInFor(
 }
 
 /**
- * `at` back-dates the clock-out — only the desktop app's 2-hour no-input
- * clock-out uses it (the session ends when input stopped).
+ * `at` back-dates the clock-out — only older desktop apps' (now removed)
+ * 2-hour no-input clock-out used it (the session ends when input stopped).
  * It must fall inside the open session and can't be in the future.
  */
 export async function clockOutFor(userId: string, input: LocationInput & { visitNote?: string; at?: Date } = {}) {
@@ -160,7 +160,7 @@ export async function clockOutFor(userId: string, input: LocationInput & { visit
       clockOutLongitude: input.longitude,
       clockOutLocationAccuracy: input.accuracy,
       clockOutLocationError: input.locationError,
-      // Back-dated by the desktop app's 2-hour no-input clock-out.
+      // Back-dated by an older desktop app's no-input clock-out.
       ...(input.at && { autoClosed: true }),
     },
   });
