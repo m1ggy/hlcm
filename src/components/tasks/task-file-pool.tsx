@@ -9,7 +9,8 @@ import { useUpload } from "@/components/files/use-upload";
 import { UploadProgress } from "@/components/files/upload-progress";
 import { pickedFiles, reportBatch } from "@/components/files/report-batch";
 import { unexpectedErrorMessage } from "@/lib/action-result";
-import { MAX_FILE_BYTES } from "@/lib/file-limits";
+import { MAX_FILE_BYTES, MAX_FILE_DESCRIPTION } from "@/lib/file-limits";
+import { Textarea } from "@/components/ui/textarea";
 import { FileCard } from "@/components/files/file-card";
 import { FileInfoDrawer } from "@/components/files/file-info-drawer";
 import type { FileRow } from "@/components/files/types";
@@ -32,9 +33,15 @@ export function TaskFilePool({
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const picked = pickedFiles(new FormData(e.currentTarget), MAX_FILE_BYTES);
+    const form = new FormData(e.currentTarget);
+    const picked = pickedFiles(form, MAX_FILE_BYTES);
     if (!picked) return;
-    void uploadMany("task", taskId, picked).then((outcome) => {
+    const description = String(form.get("description") ?? "");
+    if (description.length > MAX_FILE_DESCRIPTION) {
+      toast.error(`Description is too long (max ${MAX_FILE_DESCRIPTION.toLocaleString()} characters)`);
+      return;
+    }
+    void uploadMany("task", taskId, picked, description.trim() ? { description } : undefined).then((outcome) => {
       // Newest first, like the list the server sends.
       if (outcome.uploaded.length > 0) onFilesChange([...outcome.uploaded.map((u) => u.data).reverse(), ...files]);
       reportBatch(outcome);
@@ -63,17 +70,25 @@ export function TaskFilePool({
 
   return (
     <div className="space-y-3">
-      <form ref={formRef} onSubmit={handleSubmit} className="flex items-center gap-2">
-        <input
-          type="file"
-          name="file"
-          multiple
-          required
-          className="h-8 flex-1 rounded-lg border border-input bg-transparent text-sm file:mr-2 file:h-8 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground"
+      <form ref={formRef} onSubmit={handleSubmit} className="space-y-2">
+        <div className="flex items-center gap-2">
+          <input
+            type="file"
+            name="file"
+            multiple
+            required
+            className="h-8 flex-1 rounded-lg border border-input bg-transparent text-sm file:mr-2 file:h-8 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground"
+          />
+          <Button type="submit" size="sm" loading={isUploading}>
+            <Upload className="size-3.5" /> Upload
+          </Button>
+        </div>
+        <Textarea
+          name="description"
+          placeholder="Description (optional): what is this file?"
+          aria-label="Description for the uploaded files"
+          className="max-h-60 min-h-14"
         />
-        <Button type="submit" size="sm" loading={isUploading}>
-          <Upload className="size-3.5" /> Upload
-        </Button>
       </form>
       <UploadProgress status={uploadStatus} onCancel={cancelUpload} />
 

@@ -8,7 +8,7 @@ import { toActionResult } from "@/lib/action-result";
 import { notify } from "@/lib/notifications";
 import { recordAudit } from "@/lib/audit";
 import { saveUploadedFile, deleteStoredFile } from "@/lib/storage";
-import { MAX_FILE_BYTES, MAX_FILE_DESCRIPTION, fileTooLargeMessage } from "@/lib/file-limits";
+import { MAX_FILE_BYTES, cleanFileDescription, fileTooLargeMessage } from "@/lib/file-limits";
 import { UserFacingError } from "@/lib/user-facing-error";
 import { hasCare } from "@/lib/workspace-kind";
 import { INCIDENT_CATEGORY_LABELS } from "@/lib/visits";
@@ -232,12 +232,14 @@ export async function uploadWorkTaskFileAction(taskId: string, formData: FormDat
     const file = formData.get("file");
     if (!(file instanceof File) || file.size === 0) throw new UserFacingError("Choose a file to upload");
     if (file.size > MAX_FILE_BYTES) throw new UserFacingError(fileTooLargeMessage());
+    const description = cleanFileDescription(formData.get("description"));
     const { storageKey, sizeBytes, generation } = await saveUploadedFile(file);
     const mimeType = file.type || "application/octet-stream";
     const asset = await db.fileAsset.create({
       data: {
         workTaskId: taskId,
         fileName: file.name,
+        description,
         storageKey,
         mimeType,
         sizeBytes,
@@ -271,11 +273,7 @@ export async function deleteWorkTaskFileAction(fileId: string) {
 export async function updateWorkTaskFileDescriptionAction(fileId: string, raw: string) {
   return toActionResult(async () => {
     const a = await actor();
-    const trimmed = raw.trim();
-    if (trimmed.length > MAX_FILE_DESCRIPTION) {
-      throw new UserFacingError(`Description is too long (max ${MAX_FILE_DESCRIPTION.toLocaleString()} characters)`);
-    }
-    const description = trimmed || null;
+    const description = cleanFileDescription(raw);
     const asset = await db.fileAsset.findUnique({ where: { id: fileId }, select: { workTaskId: true, fileName: true, description: true } });
     if (!asset?.workTaskId) throw new UserFacingError("That file is already gone");
     await work.assertCanAttach(a, asset.workTaskId);

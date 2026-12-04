@@ -55,6 +55,7 @@ import { useUpload } from "@/components/files/use-upload";
 import { MAX_FILE_BYTES, MAX_FILE_DESCRIPTION, fileTooLargeMessage } from "@/lib/file-limits";
 import { UploadProgress } from "@/components/files/upload-progress";
 import { reportBatch } from "@/components/files/report-batch";
+import { UploadDialog } from "@/components/files/upload-dialog";
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -308,6 +309,8 @@ function TaskBody({
   // "What did you do?" (docs/task-updates-plan.md): for this task, or a subtask being ticked.
   const [updating, setUpdating] = useState<{ id: string; title: string; mode: "complete" | "update"; subtask: boolean } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  // Picked/dropped files waiting on the upload dialog (optional description).
+  const [staged, setStaged] = useState<File[] | null>(null);
   const { status: uploadStatus, uploadMany, cancel: cancelUpload, uploading } = useUpload();
 
   const status = task.status as WorkTaskStatus;
@@ -322,10 +325,14 @@ function TaskBody({
     if (files.length === 0) return;
     const big = files.find((f) => f.size > MAX_FILE_BYTES);
     if (big) return void toast.error(fileTooLargeMessage(big.name));
+    setStaged(files);
+  }
+
+  function send(files: File[], description: string) {
     // Always "ok" so run() reloads the task; reportBatch has already said
     // what failed.
     run(async () => {
-      const outcome = await uploadMany("workTask", task.id, files);
+      const outcome = await uploadMany("workTask", task.id, files, description.trim() ? { description } : undefined);
       reportBatch(outcome);
       if (outcome.uploaded.length === 1 && outcome.failed.length === 0 && !outcome.cancelled) toast.success("File added");
       return { ok: true as const, data: undefined };
@@ -658,6 +665,15 @@ function TaskBody({
           />
         </div>
         <UploadProgress status={uploadStatus} onCancel={cancelUpload} />
+        <UploadDialog
+          files={staged}
+          onCancel={() => setStaged(null)}
+          onUpload={(description) => {
+            if (!staged) return;
+            setStaged(null);
+            send(staged, description);
+          }}
+        />
         {task.files.length === 0 ? (
           <p className="text-sm text-muted-foreground">{workspace ? "No files yet." : "Drop files here or use Attach."}</p>
         ) : (

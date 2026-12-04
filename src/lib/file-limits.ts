@@ -1,3 +1,5 @@
+import { UserFacingError } from "./user-facing-error";
+
 // Single source of truth for the upload size cap, shared by the server
 // actions (src/lib/actions/files.ts) and the file-pool components, so a file
 // that will be rejected is caught in the browser instead of after uploading
@@ -14,3 +16,17 @@ export function fileTooLargeMessage(fileName?: string): string {
 // A file's description: long enough for real notes, short enough that one
 // paste can't bloat a row.
 export const MAX_FILE_DESCRIPTION = 20_000;
+
+/**
+ * A description as sent (upload form field or edit box): trimmed, blank →
+ * null, over MAX_FILE_DESCRIPTION → UserFacingError. Anything but a string
+ * (a missing field) is no description.
+ */
+export function cleanFileDescription(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed.length > MAX_FILE_DESCRIPTION) {
+    throw new UserFacingError(`Description is too long (max ${MAX_FILE_DESCRIPTION.toLocaleString()} characters)`);
+  }
+  return trimmed || null;
+}

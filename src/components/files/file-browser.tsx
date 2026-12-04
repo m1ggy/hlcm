@@ -48,6 +48,7 @@ import { FileCard } from "./file-card";
 import { FileInfoDrawer } from "./file-info-drawer";
 import { MoveDialog, NameDialog, subtreeIds } from "./folder-dialogs";
 import { fromDrop, fromInput, isFileDrag, type PickedItems } from "./dropped-items";
+import { UploadDialog } from "./upload-dialog";
 import type { FileRow } from "./types";
 
 // A client's or an application's files with folders (docs/file-management-plan.md).
@@ -106,6 +107,8 @@ export function FileBrowser({
   const [activeFile, setActiveFile] = useState<FileRow | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // Picked/dropped files waiting on the upload dialog (optional description).
+  const [staged, setStaged] = useState<{ items: PickedItems; baseId: string | null } | null>(null);
 
   const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
   const requested = searchParams.get("folder");
@@ -202,7 +205,9 @@ export function FileBrowser({
     );
   }
 
-  async function uploadInto(items: PickedItems, baseId: string | null) {
+  // Checks what was picked, then asks for a description before sending.
+  // Only empty folders (nothing to describe) skip the dialog.
+  function stageUpload(items: PickedItems, baseId: string | null) {
     if (items.files.length === 0 && items.dirs.length === 0) {
       toast.error("Nothing to upload");
       return;
@@ -212,6 +217,11 @@ export function FileBrowser({
       toast.error(fileTooLargeMessage(big.file.name));
       return;
     }
+    if (items.files.length === 0) void uploadInto(items, baseId, "");
+    else setStaged({ items, baseId });
+  }
+
+  async function uploadInto(items: PickedItems, baseId: string | null, description: string) {
     let dirIds: Record<string, string> = {};
     if (items.dirs.length > 0) {
       try {
@@ -238,7 +248,7 @@ export function FileBrowser({
       (_file, i) => {
         const dir = items.files[i].dir;
         const folderId = dir ? dirIds[dir] : baseId;
-        return { ...uploadExtra, ...(folderId && { folderId }) };
+        return { ...uploadExtra, ...(folderId && { folderId }), ...(description.trim() && { description }) };
       }
     );
     for (const { data } of outcome.uploaded) shownFiles.add(data as FileRow);
@@ -338,7 +348,7 @@ export function FileBrowser({
           moveFolderTo(folderId, target);
         } else if (isFileDrag(e)) {
           // Read the entries now — the browser clears them after this event.
-          void fromDrop(e.dataTransfer).then((items) => uploadInto(items, target));
+          void fromDrop(e.dataTransfer).then((items) => stageUpload(items, target));
         }
       },
     };
@@ -425,7 +435,7 @@ export function FileBrowser({
               onChange={(e) => {
                 const items = fromInput(e.currentTarget.files);
                 e.currentTarget.value = "";
-                void uploadInto(items, currentId);
+                stageUpload(items, currentId);
               }}
             />
             <input
@@ -439,7 +449,7 @@ export function FileBrowser({
               onChange={(e) => {
                 const items = fromInput(e.currentTarget.files);
                 e.currentTarget.value = "";
-                void uploadInto(items, currentId);
+                stageUpload(items, currentId);
               }}
             />
           </>
@@ -586,6 +596,16 @@ export function FileBrowser({
             </>
           ) : undefined
         }
+      />
+
+      <UploadDialog
+        files={staged && staged.items.files.map((f) => ({ name: f.dir ? `${f.dir}/${f.file.name}` : f.file.name }))}
+        onCancel={() => setStaged(null)}
+        onUpload={(description) => {
+          if (!staged) return;
+          setStaged(null);
+          void uploadInto(staged.items, staged.baseId, description);
+        }}
       />
 
       <NameDialog

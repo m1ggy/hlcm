@@ -8,7 +8,7 @@ import { friendlyPrismaError } from "@/lib/prisma-errors";
 import { saveUploadedFile, deleteStoredFile, saveFileVersion, revertToGeneration } from "@/lib/storage";
 import { UserFacingError } from "@/lib/user-facing-error";
 import { toActionResult } from "@/lib/action-result";
-import { MAX_FILE_BYTES, MAX_FILE_DESCRIPTION, fileTooLargeMessage } from "@/lib/file-limits";
+import { MAX_FILE_BYTES, cleanFileDescription, fileTooLargeMessage } from "@/lib/file-limits";
 import { resolveClientServiceId } from "@/lib/client-services";
 import { cleanFileName, resolveFolderId, LIBRARY_ID } from "@/lib/file-folders";
 import { requireLibraryAccess } from "@/lib/workspace-library";
@@ -146,6 +146,7 @@ async function uploadFileImpl(applicationId: string, formData: FormData) {
     throw new UserFacingError(fileTooLargeMessage());
   }
 
+  const description = cleanFileDescription(formData.get("description"));
   // Checked before the upload so a bad folder never leaves an orphaned object.
   const folderId = await resolveFolderId(formData.get("folderId"), { kind: "application", id: applicationId });
   const { storageKey, sizeBytes, generation } = await saveUploadedFile(file);
@@ -156,6 +157,7 @@ async function uploadFileImpl(applicationId: string, formData: FormData) {
       applicationId,
       folderId,
       fileName: file.name,
+      description,
       storageKey,
       mimeType,
       sizeBytes,
@@ -263,6 +265,7 @@ async function uploadTaskFileImpl(taskId: string, formData: FormData) {
     throw new UserFacingError(fileTooLargeMessage());
   }
 
+  const description = cleanFileDescription(formData.get("description"));
   const { storageKey, sizeBytes, generation } = await saveUploadedFile(file);
   const mimeType = file.type || "application/octet-stream";
 
@@ -270,6 +273,7 @@ async function uploadTaskFileImpl(taskId: string, formData: FormData) {
     data: {
       taskId,
       fileName: file.name,
+      description,
       storageKey,
       mimeType,
       sizeBytes,
@@ -384,6 +388,7 @@ async function uploadClientFileImpl(clientId: string, formData: FormData) {
 
   // Checked before the upload so a bad service id never leaves an orphaned
   // object in storage.
+  const description = cleanFileDescription(formData.get("description"));
   const clientServiceId = await resolveClientServiceId(formData.get("clientServiceId"), clientId);
   const folderId = await resolveFolderId(formData.get("folderId"), { kind: "client", id: clientId });
   const { storageKey, sizeBytes, generation } = await saveUploadedFile(file);
@@ -396,6 +401,7 @@ async function uploadClientFileImpl(clientId: string, formData: FormData) {
         clientServiceId,
         folderId,
         fileName: file.name,
+        description,
         storageKey,
         mimeType,
         sizeBytes,
@@ -487,6 +493,7 @@ async function uploadLibraryFileImpl(formData: FormData) {
   if (!(file instanceof File) || file.size === 0) throw new UserFacingError("Choose a file to upload");
   if (file.size > MAX_FILE_BYTES) throw new UserFacingError(fileTooLargeMessage());
 
+  const description = cleanFileDescription(formData.get("description"));
   const folderId = await resolveFolderId(formData.get("folderId"), { kind: "library", id: LIBRARY_ID });
   const { storageKey, sizeBytes, generation } = await saveUploadedFile(file);
   const mimeType = file.type || "application/octet-stream";
@@ -495,6 +502,7 @@ async function uploadLibraryFileImpl(formData: FormData) {
       library: true,
       folderId,
       fileName: file.name,
+      description,
       storageKey,
       mimeType,
       sizeBytes,
@@ -710,11 +718,7 @@ export async function updateFileDescription(fileId: string, description: string)
 // like a rename, it doesn't touch the bytes.
 async function updateFileDescriptionImpl(fileId: string, raw: string) {
   const session = await requireSession();
-  const trimmed = raw.trim();
-  if (trimmed.length > MAX_FILE_DESCRIPTION) {
-    throw new UserFacingError(`Description is too long (max ${MAX_FILE_DESCRIPTION.toLocaleString()} characters)`);
-  }
-  const description = trimmed || null;
+  const description = cleanFileDescription(raw);
   const asset = await db.fileAsset.findUniqueOrThrow({
     where: { id: fileId },
     select: {
