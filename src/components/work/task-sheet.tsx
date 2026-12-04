@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { BellRing, BookmarkPlus, Check, Download, Lock, MessageSquarePlus, Paperclip, Play, Repeat, Trash2, Users } from "lucide-react";
+import { BellRing, BookmarkPlus, Check, Download, Lock, MessageSquarePlus, Paperclip, Pencil, Play, Repeat, Trash2, Users } from "lucide-react";
 import {
   addCommentAction,
   approveRequestAction,
@@ -12,6 +12,7 @@ import {
   deleteCommentAction,
   deleteTaskAction,
   deleteWorkTaskFileAction,
+  updateWorkTaskFileDescriptionAction,
   getTaskDetailAction,
   nudgeTaskAction,
   saveTemplateAction,
@@ -51,7 +52,7 @@ import { StatusDot, WorkStatusPill, formatDay } from "./work-status";
 import { TaskUpdateDialog } from "./task-update-dialog";
 import { OpenInWorkspace } from "@/components/workspaces/open-in-workspace";
 import { useUpload } from "@/components/files/use-upload";
-import { MAX_FILE_BYTES, fileTooLargeMessage } from "@/lib/file-limits";
+import { MAX_FILE_BYTES, MAX_FILE_DESCRIPTION, fileTooLargeMessage } from "@/lib/file-limits";
 import { UploadProgress } from "@/components/files/upload-progress";
 import { reportBatch } from "@/components/files/report-batch";
 
@@ -662,7 +663,13 @@ function TaskBody({
         ) : (
           <ul className="divide-y rounded-lg border">
             {task.files.map((f) => (
-              <li key={f.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+              <WorkFileRow
+                key={f.id}
+                file={f}
+                canDescribe={!workspace}
+                isPending={isPending}
+                onSave={(text) => run(() => updateWorkTaskFileDescriptionAction(f.id, text), text.trim() ? "Description saved" : "Description removed")}
+              >
                 {workspace ? (
                   <span className="flex min-w-0 flex-1 items-center gap-2">
                     <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
@@ -680,7 +687,7 @@ function TaskBody({
                     <Trash2 className="size-3.5" />
                   </Button>
                 )}
-              </li>
+              </WorkFileRow>
             ))}
           </ul>
         )}
@@ -903,5 +910,114 @@ function CareTags({
         );
       })}
     </>
+  );
+}
+
+// One file in a task's Files list: the row itself (children), then its
+// description — clamped to three lines until expanded, edited in place.
+function WorkFileRow({
+  file,
+  canDescribe,
+  isPending,
+  onSave,
+  children,
+}: {
+  file: { id: string; fileName: string; description: string | null };
+  canDescribe: boolean;
+  isPending: boolean;
+  onSave: (text: string) => void;
+  children: React.ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(file.description ?? "");
+  const [expanded, setExpanded] = useState(false);
+  const saved = file.description ?? "";
+  const tooLong = draft.length > MAX_FILE_DESCRIPTION;
+  // Long enough that three clamped lines probably hide something.
+  const long = saved.length > 240 || saved.split("\n").length > 3;
+
+  // The task reloads after a save; close the editor once the new text lands.
+  const [seen, setSeen] = useState(file.description);
+  if (seen !== file.description) {
+    setSeen(file.description);
+    setEditing(false);
+    setDraft(file.description ?? "");
+  }
+
+  function save() {
+    if (tooLong || draft.trim() === saved) return;
+    onSave(draft);
+  }
+
+  return (
+    <li className="space-y-1.5 px-3 py-2 text-sm">
+      <div className="flex items-center gap-2">
+        {children}
+        {canDescribe && !editing && (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={saved ? `Edit description of ${file.fileName}` : `Add a description to ${file.fileName}`}
+            title={saved ? "Edit description" : "Add description"}
+            onClick={() => setEditing(true)}
+          >
+            <Pencil className="size-3.5" />
+          </Button>
+        )}
+      </div>
+      {editing ? (
+        <div className="space-y-1.5">
+          <Textarea
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save();
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setDraft(saved);
+                setEditing(false);
+              }
+            }}
+            placeholder="What is this file? Notes, context, anything worth knowing…"
+            aria-label={`Description of ${file.fileName}`}
+            aria-invalid={tooLong || undefined}
+            className="max-h-80 min-h-20"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <span className={cn("text-xs", tooLong ? "text-destructive" : "text-muted-foreground")}>
+              {draft.length.toLocaleString()} / {MAX_FILE_DESCRIPTION.toLocaleString()}
+            </span>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={isPending}
+                onClick={() => {
+                  setDraft(saved);
+                  setEditing(false);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button size="sm" loading={isPending} disabled={tooLong || draft.trim() === saved} onClick={save}>
+                Save
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        saved && (
+          <div className="pl-5.5">
+            <p className={cn("text-xs break-words whitespace-pre-wrap text-muted-foreground", !expanded && "line-clamp-3")}>{saved}</p>
+            {long && (
+              <button type="button" className="text-xs font-medium text-muted-foreground hover:text-foreground" onClick={() => setExpanded((x) => !x)}>
+                {expanded ? "Show less" : "Show more"}
+              </button>
+            )}
+          </div>
+        )
+      )}
+    </li>
   );
 }

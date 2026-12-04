@@ -8,7 +8,7 @@ import { toActionResult } from "@/lib/action-result";
 import { notify } from "@/lib/notifications";
 import { recordAudit } from "@/lib/audit";
 import { saveUploadedFile, deleteStoredFile } from "@/lib/storage";
-import { MAX_FILE_BYTES, fileTooLargeMessage } from "@/lib/file-limits";
+import { MAX_FILE_BYTES, MAX_FILE_DESCRIPTION, fileTooLargeMessage } from "@/lib/file-limits";
 import { UserFacingError } from "@/lib/user-facing-error";
 import { hasCare } from "@/lib/workspace-kind";
 import { INCIDENT_CATEGORY_LABELS } from "@/lib/visits";
@@ -262,6 +262,26 @@ export async function deleteWorkTaskFileAction(fileId: string) {
     await db.fileAsset.delete({ where: { id: fileId } });
     await deleteStoredFile(asset.storageKey);
     await recordAudit({ entityType: "WorkTask", entityId: asset.workTaskId, action: "delete_file", actorId: a.userId, field: "file", oldValue: asset.fileName });
+    refresh();
+  });
+}
+
+// Free-form notes on a task's file. Anyone who can attach files to the task
+// can describe them; blank clears it.
+export async function updateWorkTaskFileDescriptionAction(fileId: string, raw: string) {
+  return toActionResult(async () => {
+    const a = await actor();
+    const trimmed = raw.trim();
+    if (trimmed.length > MAX_FILE_DESCRIPTION) {
+      throw new UserFacingError(`Description is too long (max ${MAX_FILE_DESCRIPTION.toLocaleString()} characters)`);
+    }
+    const description = trimmed || null;
+    const asset = await db.fileAsset.findUnique({ where: { id: fileId }, select: { workTaskId: true, fileName: true, description: true } });
+    if (!asset?.workTaskId) throw new UserFacingError("That file is already gone");
+    await work.assertCanAttach(a, asset.workTaskId);
+    if (asset.description === description) return;
+    await db.fileAsset.update({ where: { id: fileId }, data: { description } });
+    await recordAudit({ entityType: "WorkTask", entityId: asset.workTaskId, action: "update_file_description", actorId: a.userId, field: "file", newValue: asset.fileName });
     refresh();
   });
 }

@@ -149,7 +149,7 @@ export async function getTaskDetail(scope: WorkScope, taskId: string) {
       activities: { where: activityWhere(scope), orderBy: { occurredAt: "desc" }, take: 50, include: { actor: userName } },
       files: {
         orderBy: { createdAt: "desc" },
-        select: { id: true, fileName: true, mimeType: true, sizeBytes: true, createdAt: true, uploadedBy: userName },
+        select: { id: true, fileName: true, description: true, mimeType: true, sizeBytes: true, createdAt: true, uploadedBy: userName },
       },
     },
   });
