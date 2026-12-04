@@ -51,6 +51,10 @@ export function FileInfoDrawer({
   extraActions?: React.ReactNode;
 }) {
   const [previewing, setPreviewing] = useState(false);
+  // What was last saved in this drawer; `file` is a snapshot from opening it.
+  const [savedDescription, setSavedDescription] = useState<{ fileId: string; text: string } | null>(null);
+  const previewFile =
+    file && savedDescription?.fileId === file.id ? { ...file, description: savedDescription.text || null } : file;
   const [versionsState, setVersionsState] = useState<{ fileId: string; rows: VersionRow[] } | null>(null);
   const [isPending, startTransition] = useTransition();
   const [revertingId, setRevertingId] = useState<string | null>(null);
@@ -165,7 +169,10 @@ export function FileInfoDrawer({
               fileId={file.id}
               initial={file.description ?? ""}
               canEdit={canEdit}
-              onSaved={onChanged}
+              onSaved={(text) => {
+                setSavedDescription({ fileId: file.id, text });
+                onChanged();
+              }}
             />
 
             {file.isSigned && (
@@ -236,7 +243,7 @@ export function FileInfoDrawer({
           </div>
         )}
       </SheetContent>
-      <FilePreviewDialog file={file} open={previewing && !!file} onOpenChange={setPreviewing} />
+      <FilePreviewDialog file={previewFile} open={previewing && !!file} onOpenChange={setPreviewing} />
     </Sheet>
   );
 }
@@ -253,7 +260,7 @@ function FileDescription({
   fileId: string;
   initial: string;
   canEdit: boolean;
-  onSaved: () => void;
+  onSaved: (text: string) => void;
 }) {
   const [saved, setSaved] = useState(initial);
   const [draft, setDraft] = useState(initial);
@@ -273,7 +280,7 @@ function FileDescription({
         setSaved(clean);
         setDraft(clean);
         setEditing(false);
-        onSaved();
+        onSaved(clean);
         toast.success(clean ? "Description saved" : "Description removed");
       } catch (error) {
         toast.error(unexpectedErrorMessage(error, "Couldn't save the description. Please try again."));

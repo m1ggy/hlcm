@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { Download, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
 
 // Files the browser can show in place (/api/files/<id>?inline=1 serves only
 // these inline; see INLINE_TYPES there).
@@ -18,7 +20,7 @@ export function FilePreviewDialog({
   open,
   onOpenChange,
 }: {
-  file: { id: string; fileName: string; mimeType: string } | null;
+  file: { id: string; fileName: string; mimeType: string; description?: string | null } | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -39,6 +41,7 @@ export function FilePreviewDialog({
             </>
           )}
         </DialogHeader>
+        {file?.description && <PreviewDescription key={file.id} text={file.description} />}
         {file && open && (
           <div className="min-h-0 flex-1 overflow-hidden rounded-lg border bg-muted">
             {file.mimeType === "application/pdf" ? (
@@ -51,5 +54,22 @@ export function FilePreviewDialog({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+// Two lines by default so the file keeps the room; "Show more" opens it up
+// to a scrollable box.
+function PreviewDescription({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const long = text.length > 160 || text.split("\n").length > 2;
+  return (
+    <div className="shrink-0 text-sm">
+      <p className={cn("break-words whitespace-pre-wrap text-muted-foreground", expanded ? "max-h-48 overflow-y-auto" : "line-clamp-2")}>{text}</p>
+      {long && (
+        <button type="button" className="text-xs font-medium text-muted-foreground hover:text-foreground" onClick={() => setExpanded((x) => !x)}>
+          {expanded ? "Show less" : "Show more"}
+        </button>
+      )}
+    </div>
   );
 }
