@@ -10,3 +10,7 @@ export const MAX_FILE_LABEL = "200MB";
 export function fileTooLargeMessage(fileName?: string): string {
   return fileName ? `"${fileName}" is larger than ${MAX_FILE_LABEL}` : `File is larger than ${MAX_FILE_LABEL}`;
 }
+
+// A file's description: long enough for real notes, short enough that one
+// paste can't bloat a row.
+export const MAX_FILE_DESCRIPTION = 20_000;

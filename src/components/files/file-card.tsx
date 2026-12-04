@@ -91,6 +91,12 @@ export function FileCard({
         </div>
       </div>
 
+      {file.description && (
+        <p className="line-clamp-2 text-xs break-words whitespace-pre-line text-muted-foreground" title={file.description}>
+          {file.description}
+        </p>
+      )}
+
       {(file.versionCount > 1 || file.isSigned) && (
         <div className="flex flex-wrap gap-1">
           {file.versionCount > 1 && (

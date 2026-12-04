@@ -8,7 +8,7 @@ import { friendlyPrismaError } from "@/lib/prisma-errors";
 import { saveUploadedFile, deleteStoredFile, saveFileVersion, revertToGeneration } from "@/lib/storage";
 import { UserFacingError } from "@/lib/user-facing-error";
 import { toActionResult } from "@/lib/action-result";
-import { MAX_FILE_BYTES, fileTooLargeMessage } from "@/lib/file-limits";
+import { MAX_FILE_BYTES, MAX_FILE_DESCRIPTION, fileTooLargeMessage } from "@/lib/file-limits";
 import { resolveClientServiceId } from "@/lib/client-services";
 import { cleanFileName, resolveFolderId, LIBRARY_ID } from "@/lib/file-folders";
 import { requireLibraryAccess } from "@/lib/workspace-library";
@@ -699,5 +699,46 @@ async function renameFileImpl(fileId: string, rawName: string) {
         ? { entityType: "WorkspaceLibrary", entityId: LIBRARY_ID }
         : { entityType: "FileAsset", entityId: fileId };
   await recordAudit({ ...entity, action: "rename_file", actorId: session.user.id, field: "file", oldValue: asset.fileName, newValue: fileName });
+  revalidateForAsset(asset);
+}
+
+export async function updateFileDescription(fileId: string, description: string) {
+  return toActionResult(() => updateFileDescriptionImpl(fileId, description));
+}
+
+// Free-form notes on a file. Blank clears it. Allowed on signed files —
+// like a rename, it doesn't touch the bytes.
+async function updateFileDescriptionImpl(fileId: string, raw: string) {
+  const session = await requireSession();
+  const trimmed = raw.trim();
+  if (trimmed.length > MAX_FILE_DESCRIPTION) {
+    throw new UserFacingError(`Description is too long (max ${MAX_FILE_DESCRIPTION.toLocaleString()} characters)`);
+  }
+  const description = trimmed || null;
+  const asset = await db.fileAsset.findUniqueOrThrow({
+    where: { id: fileId },
+    select: {
+      fileName: true,
+      description: true,
+      applicationId: true,
+      clientId: true,
+      library: true,
+      task: { select: { applicationId: true, createdById: true, assignees: { select: { userId: true } } } },
+    },
+  });
+  await assertCanAccessFileAsset(session, asset, "edit");
+  if (asset.description === description) return;
+  await db.fileAsset
+    .update({ where: { id: fileId }, data: { description } })
+    .catch((e) => friendlyPrismaError(e, { notFoundMessage: "That file is already gone — someone else may have just deleted it" }));
+
+  const entity = asset.applicationId
+    ? { entityType: "Application", entityId: asset.applicationId }
+    : asset.clientId
+      ? { entityType: "Client", entityId: asset.clientId }
+      : asset.library
+        ? { entityType: "WorkspaceLibrary", entityId: LIBRARY_ID }
+        : { entityType: "FileAsset", entityId: fileId };
+  await recordAudit({ ...entity, action: "update_file_description", actorId: session.user.id, field: "file", newValue: asset.fileName });
   revalidateForAsset(asset);
 }

@@ -1859,6 +1859,9 @@ model FileAsset {
   client           Client?         @relation(fields: [clientId], references: [id])
   clientId         String?
   fileName         String
+  // Free-form notes on what the file is (any length). Belongs to the file,
+  // not a version, so it carries across new uploads and reverts.
+  description      String?
   storageKey       String
   mimeType         String
   sizeBytes        Int

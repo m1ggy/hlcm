@@ -1,6 +1,8 @@
 export type FileRow = {
   id: string;
   fileName: string;
+  /** Free-form notes on the file; null when none. */
+  description?: string | null;
   mimeType: string;
   sizeBytes: number;
   createdAt: Date;

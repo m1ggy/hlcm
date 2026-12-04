@@ -151,7 +151,7 @@ export function FileBrowser({
     q ? folders.filter((f) => f.name.toLowerCase().includes(q)) : folders.filter((f) => f.parentId === currentId)
   ).sort((a, b) => a.name.localeCompare(b.name));
   const visibleFiles = q
-    ? shownFiles.rows.filter((f) => f.fileName.toLowerCase().includes(q))
+    ? shownFiles.rows.filter((f) => f.fileName.toLowerCase().includes(q) || !!f.description?.toLowerCase().includes(q))
     : shownFiles.rows.filter((f) => (f.folderId ?? null) === currentId);
 
   function openFolder(id: string | null) {

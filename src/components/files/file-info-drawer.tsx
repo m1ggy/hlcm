@@ -2,15 +2,16 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { Download, Eye, RotateCcw, Trash2, Upload } from "lucide-react";
+import { Download, Eye, Pencil, RotateCcw, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { listFileVersions, revertFileVersion } from "@/lib/actions/files";
+import { Textarea } from "@/components/ui/textarea";
+import { listFileVersions, revertFileVersion, updateFileDescription } from "@/lib/actions/files";
 import { useUpload } from "./use-upload";
 import { UploadProgress } from "./upload-progress";
 import { unexpectedErrorMessage } from "@/lib/action-result";
-import { MAX_FILE_BYTES, fileTooLargeMessage } from "@/lib/file-limits";
+import { MAX_FILE_BYTES, MAX_FILE_DESCRIPTION, fileTooLargeMessage } from "@/lib/file-limits";
 import { formatBytes } from "./format-bytes";
 import type { FileRow } from "./types";
 import { canPreview, FilePreviewDialog } from "./file-preview-dialog";
@@ -159,6 +160,14 @@ export function FileInfoDrawer({
               )}
             </div>
 
+            <FileDescription
+              key={file.id}
+              fileId={file.id}
+              initial={file.description ?? ""}
+              canEdit={canEdit}
+              onSaved={onChanged}
+            />
+
             {file.isSigned && (
               <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
                 This file has been signed, so its content is locked — no new versions can be added.
@@ -229,5 +238,104 @@ export function FileInfoDrawer({
       </SheetContent>
       <FilePreviewDialog file={file} open={previewing && !!file} onOpenChange={setPreviewing} />
     </Sheet>
+  );
+}
+
+// Keyed by file id by the drawer, so switching files resets the draft.
+// `saved` tracks what's stored locally because the drawer's `file` is a
+// snapshot taken when it opened and won't pick up the new text by itself.
+function FileDescription({
+  fileId,
+  initial,
+  canEdit,
+  onSaved,
+}: {
+  fileId: string;
+  initial: string;
+  canEdit: boolean;
+  onSaved: () => void;
+}) {
+  const [saved, setSaved] = useState(initial);
+  const [draft, setDraft] = useState(initial);
+  const [editing, setEditing] = useState(false);
+  const [isSaving, startSaving] = useTransition();
+  const tooLong = draft.length > MAX_FILE_DESCRIPTION;
+
+  function save() {
+    startSaving(async () => {
+      try {
+        const result = await updateFileDescription(fileId, draft);
+        if (!result.ok) {
+          toast.error(result.error);
+          return;
+        }
+        const clean = draft.trim();
+        setSaved(clean);
+        setDraft(clean);
+        setEditing(false);
+        onSaved();
+        toast.success(clean ? "Description saved" : "Description removed");
+      } catch (error) {
+        toast.error(unexpectedErrorMessage(error, "Couldn't save the description. Please try again."));
+      }
+    });
+  }
+
+  if (editing) {
+    return (
+      <div className="space-y-1.5">
+        <p className="text-xs font-medium text-muted-foreground">Description</p>
+        <Textarea
+          autoFocus
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !tooLong) save();
+          }}
+          placeholder="What is this file? Notes, context, anything worth knowing…"
+          aria-invalid={tooLong || undefined}
+          className="max-h-96 min-h-28"
+        />
+        <div className="flex items-center justify-between gap-2">
+          <span className={tooLong ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+            {draft.length.toLocaleString()} / {MAX_FILE_DESCRIPTION.toLocaleString()}
+          </span>
+          <div className="flex gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={isSaving}
+              onClick={() => {
+                setDraft(saved);
+                setEditing(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button size="sm" loading={isSaving} disabled={tooLong || draft.trim() === saved} onClick={save}>
+              Save
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-medium text-muted-foreground">Description</p>
+        {canEdit && (
+          <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setEditing(true)}>
+            <Pencil className="size-3" /> {saved ? "Edit" : "Add"}
+          </Button>
+        )}
+      </div>
+      {saved ? (
+        <p className="text-sm break-words whitespace-pre-wrap">{saved}</p>
+      ) : (
+        <p className="text-sm text-muted-foreground">No description.</p>
+      )}
+    </div>
   );
 }
