@@ -16,6 +16,7 @@ import {
   type FolderOwner,
 } from "@/lib/file-folders";
 import { requireLibraryAccess } from "@/lib/workspace-library";
+import { deleteForever, emptyTrash, listTrash, restoreFromTrash, trashFiles, trashFolder } from "@/lib/file-trash";
 
 // Folder actions for client and application files (docs/file-management-plan.md).
 // The access rule is the one the owner's files already use: application
@@ -85,6 +86,73 @@ export async function deleteFolderAction(folderId: string) {
     const session = await authorize(owner, "edit");
     await deleteFolder(owner, folderId, session.user.id);
     revalidateOwner(owner);
+  });
+}
+
+/** Moves a folder and everything in it to the Trash. */
+export async function trashFolderAction(folderId: string) {
+  return toActionResult(async () => {
+    const owner = await getFolderOwner(folderId);
+    const session = await authorize(owner, "edit");
+    const result = await trashFolder(owner, folderId, session.user.id);
+    revalidateOwner(owner);
+    return result;
+  });
+}
+
+/** Moves files to the Trash (bulk delete). */
+export async function trashFilesAction(rawOwner: FolderOwner, fileIds: string[]) {
+  return toActionResult(async () => {
+    const owner = parseOwner(rawOwner);
+    const session = await authorize(owner, "edit");
+    const n = await trashFiles(owner, fileIds, session.user.id);
+    revalidateOwner(owner);
+    return n;
+  });
+}
+
+export async function listTrashAction(rawOwner: FolderOwner) {
+  return toActionResult(async () => {
+    const owner = parseOwner(rawOwner);
+    await authorize(owner, "edit");
+    return listTrash(owner);
+  });
+}
+
+type TrashRef = { kind: "file" | "folder"; id: string };
+
+function parseRef(ref: TrashRef): TrashRef {
+  if ((ref?.kind !== "file" && ref?.kind !== "folder") || typeof ref.id !== "string" || !ref.id) throw new Error("Bad trash item");
+  return { kind: ref.kind, id: ref.id };
+}
+
+/** Restores Trash items (several at once for a bulk delete's Undo). */
+export async function restoreFromTrashAction(rawOwner: FolderOwner, refs: TrashRef[]) {
+  return toActionResult(async () => {
+    const owner = parseOwner(rawOwner);
+    const session = await authorize(owner, "edit");
+    if (!Array.isArray(refs) || refs.length > 500) throw new Error("Bad trash items");
+    for (const ref of refs) await restoreFromTrash(owner, parseRef(ref), session.user.id);
+    revalidateOwner(owner);
+  });
+}
+
+export async function deleteForeverAction(rawOwner: FolderOwner, ref: TrashRef) {
+  return toActionResult(async () => {
+    const owner = parseOwner(rawOwner);
+    const session = await authorize(owner, "edit");
+    await deleteForever(owner, parseRef(ref), session.user.id);
+    revalidateOwner(owner);
+  });
+}
+
+export async function emptyTrashAction(rawOwner: FolderOwner) {
+  return toActionResult(async () => {
+    const owner = parseOwner(rawOwner);
+    const session = await authorize(owner, "edit");
+    const n = await emptyTrash(owner, session.user.id);
+    revalidateOwner(owner);
+    return n;
   });
 }
 

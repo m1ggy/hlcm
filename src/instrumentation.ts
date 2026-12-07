@@ -124,6 +124,28 @@ async function maybePurgeActivity() {
   }
 }
 
+// Deletes for good whatever has sat in a file Trash for 30 days (see
+// src/lib/file-trash.ts). Checked hourly, runs once per day.
+let lastTrashPurgeDate: string | null = null;
+
+async function maybePurgeTrash() {
+  const today = new Date().toDateString();
+  if (lastTrashPurgeDate === today) return;
+  lastTrashPurgeDate = today;
+  const { purgeExpiredTrash } = await import("@/lib/file-trash");
+  const { forEachActiveOrg } = await import("@/lib/db");
+  try {
+    await forEachActiveOrg("File trash", async (org) => {
+      const result = await purgeExpiredTrash();
+      if (result.files || result.folders) {
+        console.log(`File trash (${org.slug}): removed ${result.files} files and ${result.folders} folders trashed before ${result.cutoff.toISOString()}`);
+      }
+    });
+  } catch (error) {
+    console.error("File trash purge failed:", error);
+  }
+}
+
 export function register() {
   if (process.env.NEXT_RUNTIME === "edge") return;
   setInterval(maybeSendDigest, 60 * 60 * 1000);
@@ -132,6 +154,7 @@ export function register() {
   setInterval(tickEodReminders, 60 * 60 * 1000);
   setInterval(tickNotificationFollowups, 60 * 60 * 1000);
   setInterval(maybePurgeActivity, 60 * 60 * 1000);
+  setInterval(maybePurgeTrash, 60 * 60 * 1000);
 }
 
 // Next logs the error itself; this adds which tenant it happened in (from

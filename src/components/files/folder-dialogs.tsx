@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Folder, FolderOpen, Home } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import type { FolderRow } from "@/lib/file-folders";
 
@@ -173,6 +173,66 @@ export function MoveDialog({
           </Button>
           <Button type="button" loading={pending} disabled={target === current} onClick={() => onMove(target ?? null)}>
             Move here
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Deleting a folder that has something in it: keep the contents (they move
+ * up a level) or send the folder and everything in it to the Trash.
+ */
+export function DeleteFolderDialog({
+  folder,
+  contents,
+  keepWhere,
+  pending,
+  onOpenChange,
+  onKeep,
+  onTrash,
+}: {
+  folder: FolderRow | null;
+  /** "3 files and 1 folder" (counted from the page). */
+  contents: string;
+  /** Where kept contents go: "Files / Licenses". */
+  keepWhere: string;
+  pending: "keep" | "trash" | null;
+  onOpenChange: (open: boolean) => void;
+  onKeep: () => void;
+  onTrash: () => void;
+}) {
+  return (
+    <Dialog open={!!folder} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Delete &ldquo;{folder?.name}&rdquo;?</DialogTitle>
+          <DialogDescription>It has {contents} in it. What should happen to them?</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2">
+          <button
+            type="button"
+            disabled={!!pending}
+            onClick={onTrash}
+            className="w-full rounded-lg border p-3 text-left hover:bg-accent disabled:opacity-50"
+          >
+            <p className="text-sm font-medium text-destructive">{pending === "trash" ? "Deleting…" : "Delete the folder and everything in it"}</p>
+            <p className="text-xs text-muted-foreground">It all goes to the Trash. You can restore it for 30 days.</p>
+          </button>
+          <button
+            type="button"
+            disabled={!!pending}
+            onClick={onKeep}
+            className="w-full rounded-lg border p-3 text-left hover:bg-accent disabled:opacity-50"
+          >
+            <p className="text-sm font-medium">{pending === "keep" ? "Deleting…" : "Delete only the folder"}</p>
+            <p className="text-xs text-muted-foreground">Everything in it moves to {keepWhere}. No files are deleted.</p>
+          </button>
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
           </Button>
         </DialogFooter>
       </DialogContent>

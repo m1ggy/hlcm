@@ -4,6 +4,7 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
+  CheckSquare,
   ChevronRight,
   Folder,
   FolderInput,
@@ -34,6 +35,9 @@ import {
   moveFilesAction,
   moveFolderAction,
   renameFolderAction,
+  restoreFromTrashAction,
+  trashFilesAction,
+  trashFolderAction,
 } from "@/lib/actions/folders";
 import { renameFile } from "@/lib/actions/files";
 import { unexpectedErrorMessage, type ActionResult } from "@/lib/action-result";
@@ -46,7 +50,8 @@ import { reportBatch } from "./report-batch";
 import { useJustAdded } from "./use-just-added";
 import { FileCard } from "./file-card";
 import { FileInfoDrawer } from "./file-info-drawer";
-import { MoveDialog, NameDialog, subtreeIds } from "./folder-dialogs";
+import { DeleteFolderDialog, MoveDialog, NameDialog, subtreeIds } from "./folder-dialogs";
+import { TrashDialog } from "./trash-dialog";
 import { fromDrop, fromInput, isFileDrag, type PickedItems } from "./dropped-items";
 import { UploadDialog } from "./upload-dialog";
 import type { FileRow } from "./types";
@@ -107,6 +112,9 @@ export function FileBrowser({
   const [activeFile, setActiveFile] = useState<FileRow | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [folderToDelete, setFolderToDelete] = useState<FolderRow | null>(null);
+  const [folderDeleting, setFolderDeleting] = useState<"keep" | "trash" | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
   // Picked/dropped files waiting on the upload dialog (optional description).
   const [staged, setStaged] = useState<{ items: PickedItems; baseId: string | null } | null>(null);
 
@@ -180,6 +188,8 @@ export function FileBrowser({
         router.refresh();
       } catch (error) {
         toast.error(unexpectedErrorMessage(error, fallback));
+      } finally {
+        setFolderDeleting(null);
       }
     });
   }
@@ -268,6 +278,8 @@ export function FileBrowser({
         shownFiles.remove(fileId);
         setDrawerOpen(false);
         router.refresh();
+        const name = shownFiles.rows.find((f) => f.id === fileId)?.fileName;
+        toastTrashed(name ? `Moved "${name}" to the Trash` : "Moved to the Trash", [{ kind: "file", id: fileId }]);
       } catch (error) {
         toast.error(unexpectedErrorMessage(error, "Delete failed. Please try again."));
       } finally {
@@ -276,22 +288,72 @@ export function FileBrowser({
     });
   }
 
-  function deleteFolder(folder: FolderRow) {
-    const c = counts.get(folder.id);
-    const inside = [
-      c?.files ? `${c.files} file${c.files === 1 ? "" : "s"}` : null,
-      c?.folders ? `${c.folders} folder${c.folders === 1 ? "" : "s"}` : null,
-    ].filter(Boolean);
-    const where = pathOf(folder.parentId);
-    const message = inside.length
-      ? `Delete the folder "${folder.name}"? Its ${inside.join(" and ")} will move to ${where}. No files are deleted.`
-      : `Delete the empty folder "${folder.name}"?`;
-    if (!confirm(message)) return;
-    run(() => deleteFolderAction(folder.id), () => {
-      shownFolders.remove(folder.id);
-      if (currentId === folder.id) openFolder(folder.parentId);
+  /** A "Moved to the Trash" toast whose Undo puts the items back. */
+  function toastTrashed(message: string, refs: { kind: "file" | "folder"; id: string }[]) {
+    toast.success(message, {
+      action: {
+        label: "Undo",
+        onClick: () =>
+          run(() => restoreFromTrashAction(owner, refs), () => toast.success(refs.length === 1 ? "Restored" : `Restored ${refs.length} items`)),
+      },
     });
   }
+
+  // What's in a folder, all the way down (from the files on this page).
+  function contentsOf(folder: FolderRow) {
+    const ids = subtreeIds(folders, folder.id);
+    const files = shownFiles.rows.filter((f) => f.folderId && ids.has(f.folderId)).length;
+    const subfolders = ids.size - 1;
+    return { files, subfolders, ids };
+  }
+
+  function deleteFolder(folder: FolderRow) {
+    const { files, subfolders } = contentsOf(folder);
+    if (files === 0 && subfolders === 0) {
+      if (!confirm(`Delete the empty folder "${folder.name}"?`)) return;
+      removeFolderKeepingContents(folder);
+      return;
+    }
+    setFolderToDelete(folder);
+  }
+
+  function removeFolderKeepingContents(folder: FolderRow) {
+    setFolderDeleting("keep");
+    run(
+      () => deleteFolderAction(folder.id),
+      () => {
+        shownFolders.remove(folder.id);
+        if (currentId === folder.id) openFolder(folder.parentId);
+        setFolderToDelete(null);
+      }
+    );
+  }
+
+  function trashFolder(folder: FolderRow) {
+    const { ids } = contentsOf(folder);
+    setFolderDeleting("trash");
+    run(
+      () => trashFolderAction(folder.id),
+      (result) => {
+        shownFolders.remove(folder.id);
+        if (currentId && ids.has(currentId)) openFolder(folder.parentId);
+        setFolderToDelete(null);
+        const n = result.files;
+        toastTrashed(`Moved "${folder.name}"${n ? ` and ${n} file${n === 1 ? "" : "s"}` : ""} to the Trash`, [{ kind: "folder", id: folder.id }]);
+      }
+    );
+  }
+
+  function trashSelected(ids: string[]) {
+    run(
+      () => trashFilesAction(owner, ids),
+      (n) => {
+        setSelected(new Set());
+        toastTrashed(`Moved ${n} file${n === 1 ? "" : "s"} to the Trash`, ids.map((id) => ({ kind: "file" as const, id })));
+      }
+    );
+  }
+
 
   // ---- drag and drop -------------------------------------------------------
 
@@ -411,6 +473,14 @@ export function FileBrowser({
         </div>
         {canEdit && (
           <>
+            {visibleFiles.length > 0 && selectedIds.length === 0 && (
+              <Button variant="ghost" size="sm" onClick={() => setSelected(new Set(visibleFiles.map((f) => f.id)))}>
+                <CheckSquare className="size-3.5" /> Select all
+              </Button>
+            )}
+            <Button variant="ghost" size="icon-sm" title="Trash" aria-label="Trash" onClick={() => setTrashOpen(true)}>
+              <Trash2 className="size-3.5" />
+            </Button>
             <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "newFolder" })}>
               <FolderPlus className="size-3.5" /> New folder
             </Button>
@@ -474,6 +544,14 @@ export function FileBrowser({
           >
             <FolderInput className="size-3.5" /> Move to…
           </Button>
+          <Button size="sm" variant="destructive" loading={isPending} onClick={() => trashSelected(selectedIds)}>
+            <Trash2 className="size-3.5" /> Delete
+          </Button>
+          {selectedIds.length < visibleFiles.length && (
+            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set(visibleFiles.map((f) => f.id)))}>
+              <CheckSquare className="size-3.5" /> Select all {visibleFiles.length}
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
             <X className="size-3.5" /> Clear
           </Button>
@@ -578,6 +656,7 @@ export function FileBrowser({
         canEdit={canEdit}
         isDeleting={isPending && deletingId === activeFile?.id}
         onDelete={() => activeFile && handleDeleteFile(activeFile.id)}
+        toTrash
         onChanged={() => router.refresh()}
         signAction={activeFile && signAction ? signAction(activeFile) : undefined}
         extraActions={
@@ -633,6 +712,22 @@ export function FileBrowser({
           }
         }}
       />
+
+      <DeleteFolderDialog
+        folder={folderToDelete}
+        contents={(() => {
+          if (!folderToDelete) return "";
+          const { files: n, subfolders: m } = contentsOf(folderToDelete);
+          return [n ? `${n} file${n === 1 ? "" : "s"}` : null, m ? `${m} folder${m === 1 ? "" : "s"}` : null].filter(Boolean).join(" and ");
+        })()}
+        keepWhere={pathOf(folderToDelete?.parentId)}
+        pending={folderDeleting}
+        onOpenChange={(open) => !open && !folderDeleting && setFolderToDelete(null)}
+        onKeep={() => folderToDelete && removeFolderKeepingContents(folderToDelete)}
+        onTrash={() => folderToDelete && trashFolder(folderToDelete)}
+      />
+
+      <TrashDialog owner={owner} open={trashOpen} onOpenChange={setTrashOpen} onChanged={() => router.refresh()} />
 
       <MoveDialog
         open={dialog?.kind === "moveFiles" || dialog?.kind === "moveFolder"}

@@ -48,6 +48,7 @@ async function sendEnvelope(
   sentById: string
 ) {
   const asset = await db.fileAsset.findUniqueOrThrow({ where: { id: input.fileAssetId } });
+  if (asset.deletedAt) throw new Error("That file is in the Trash");
   if (asset.mimeType !== "application/pdf") throw new Error("Only PDF files can be sent for signature");
   if (parent.entityType === "Application" && asset.applicationId !== parent.applicationId) {
     throw new Error("That file doesn't belong to this application");

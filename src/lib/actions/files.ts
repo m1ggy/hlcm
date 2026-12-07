@@ -12,6 +12,7 @@ import { MAX_FILE_BYTES, cleanFileDescription, fileTooLargeMessage } from "@/lib
 import { resolveClientServiceId } from "@/lib/client-services";
 import { cleanFileName, resolveFolderId, LIBRARY_ID } from "@/lib/file-folders";
 import { requireLibraryAccess } from "@/lib/workspace-library";
+import { trashFiles } from "@/lib/file-trash";
 
 // The upload/delete/version actions below are exported as thin
 // toActionResult wrappers around a private *Impl: production Next.js redacts
@@ -46,10 +47,13 @@ async function assertCanAccessFileAsset(
     applicationId: string | null;
     clientId: string | null;
     library: boolean;
+    deletedAt?: Date | null;
     task: { applicationId: string | null; createdById: string; assignees: { userId: string }[] } | null;
   },
   level: "view" | "edit"
 ) {
+  // A file in the Trash can be looked at, not changed: restore it first.
+  if (level === "edit" && asset.deletedAt) throw new UserFacingError("That file is in the Trash — restore it first");
   if (asset.library) {
     await requireLibraryAccess();
     return;
@@ -116,7 +120,7 @@ export async function listFiles(applicationId: string) {
   const session = await requireSession();
   await assertApplicationAccess(session, applicationId, "view");
   const assets = await db.fileAsset.findMany({
-    where: { applicationId, correspondenceId: null },
+    where: { applicationId, correspondenceId: null, deletedAt: null },
     include: {
       uploadedBy: { select: { id: true, name: true } },
       _count: { select: { versions: true, signatureEvents: true } },
@@ -186,39 +190,12 @@ export async function deleteFile(fileId: string, applicationId: string) {
   return toActionResult(() => deleteFileImpl(fileId, applicationId));
 }
 
+// Moves the file to the Trash (src/lib/file-trash.ts); "Delete forever"
+// is in the Trash view.
 async function deleteFileImpl(fileId: string, applicationId: string) {
   const session = await requireSession();
   await assertApplicationAccess(session, applicationId, "edit");
-
-  const asset = await db.fileAsset.findUniqueOrThrow({
-    where: { id: fileId },
-    include: {
-      signatureEvents: { select: { id: true } },
-      envelopeAsCompleted: { select: { id: true } },
-      envelopesAsSource: { where: { status: { in: ["SENT", "DELIVERED"] } }, select: { id: true } },
-    },
-  });
-  assertNotModifiable(asset, "be deleted");
-  assertNotEnvelopePending(asset);
-  await db.fileAsset
-    .delete({ where: { id: fileId } })
-    .catch((e) =>
-      friendlyPrismaError(e, {
-        notFoundMessage: "That file is already gone — someone else may have just deleted it",
-        referencedMessage: "This file has been signed and can't be deleted",
-      })
-    );
-  await deleteStoredFile(asset.storageKey);
-
-  await recordAudit({
-    entityType: "Application",
-    entityId: applicationId,
-    action: "delete_file",
-    actorId: session.user.id,
-    field: "file",
-    oldValue: asset.fileName,
-  });
-
+  await trashFiles({ kind: "application", id: applicationId }, [fileId], session.user.id);
   revalidatePath(`/applications/${applicationId}`);
 }
 
@@ -356,7 +333,7 @@ const MANAGE_ROLES: AppRole[] = ["ADMIN", "MANAGER", "STAFF"];
 export async function listClientFiles(clientId: string, opts: { clientServiceId?: string } = {}) {
   await requireRole(MANAGE_ROLES);
   const assets = await db.fileAsset.findMany({
-    where: { clientId, ...(opts.clientServiceId && { clientServiceId: opts.clientServiceId }) },
+    where: { clientId, deletedAt: null, ...(opts.clientServiceId && { clientServiceId: opts.clientServiceId }) },
     include: {
       uploadedBy: { select: { id: true, name: true } },
       clientService: { select: { id: true, name: true } },
@@ -435,38 +412,10 @@ export async function deleteClientFile(fileId: string, clientId: string) {
   return toActionResult(() => deleteClientFileImpl(fileId, clientId));
 }
 
+// Moves the file to the Trash (src/lib/file-trash.ts).
 async function deleteClientFileImpl(fileId: string, clientId: string) {
   const session = await requireRole(MANAGE_ROLES);
-
-  const asset = await db.fileAsset.findUniqueOrThrow({
-    where: { id: fileId },
-    include: {
-      signatureEvents: { select: { id: true } },
-      envelopeAsCompleted: { select: { id: true } },
-      envelopesAsSource: { where: { status: { in: ["SENT", "DELIVERED"] } }, select: { id: true } },
-    },
-  });
-  assertNotModifiable(asset, "be deleted");
-  assertNotEnvelopePending(asset);
-  await db.fileAsset
-    .delete({ where: { id: fileId } })
-    .catch((e) =>
-      friendlyPrismaError(e, {
-        notFoundMessage: "That file is already gone — someone else may have just deleted it",
-        referencedMessage: "This file has been signed and can't be deleted",
-      })
-    );
-  await deleteStoredFile(asset.storageKey);
-
-  await recordAudit({
-    entityType: "Client",
-    entityId: clientId,
-    action: "delete_file",
-    actorId: session.user.id,
-    field: "file",
-    oldValue: asset.fileName,
-  });
-
+  await trashFiles({ kind: "client", id: clientId }, [fileId], session.user.id);
   revalidatePath(`/clients/${clientId}`);
 }
 
@@ -475,7 +424,7 @@ async function deleteClientFileImpl(fileId: string, clientId: string) {
 export async function listLibraryFiles() {
   await requireLibraryAccess();
   const assets = await db.fileAsset.findMany({
-    where: { library: true },
+    where: { library: true, deletedAt: null },
     include: { uploadedBy: { select: { id: true, name: true } }, _count: { select: { versions: true, signatureEvents: true } } },
     orderBy: { createdAt: "desc" },
   });
@@ -518,12 +467,9 @@ async function uploadLibraryFileImpl(formData: FormData) {
 
 export async function deleteLibraryFile(fileId: string) {
   return toActionResult(async () => {
+    // Moves the file to the Trash (src/lib/file-trash.ts).
     const session = await requireLibraryAccess();
-    const asset = await db.fileAsset.findUnique({ where: { id: fileId }, select: { id: true, library: true, fileName: true, storageKey: true } });
-    if (!asset?.library) throw new UserFacingError("That file is already gone — someone else may have just deleted it");
-    await db.fileAsset.delete({ where: { id: fileId } });
-    await deleteStoredFile(asset.storageKey);
-    await recordAudit({ entityType: "WorkspaceLibrary", entityId: LIBRARY_ID, action: "delete_file", actorId: session.user.id, field: "file", oldValue: asset.fileName });
+    await trashFiles({ kind: "library", id: LIBRARY_ID }, [fileId], session.user.id);
     revalidatePath("/files");
   });
 }
@@ -690,6 +636,7 @@ async function renameFileImpl(fileId: string, rawName: string) {
       applicationId: true,
       clientId: true,
       library: true,
+      deletedAt: true,
       task: { select: { applicationId: true, createdById: true, assignees: { select: { userId: true } } } },
     },
   });
@@ -727,6 +674,7 @@ async function updateFileDescriptionImpl(fileId: string, raw: string) {
       applicationId: true,
       clientId: true,
       library: true,
+      deletedAt: true,
       task: { select: { applicationId: true, createdById: true, assignees: { select: { userId: true } } } },
     },
   });

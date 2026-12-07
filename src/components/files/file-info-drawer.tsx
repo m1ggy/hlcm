@@ -38,6 +38,7 @@ export function FileInfoDrawer({
   onChanged,
   signAction,
   extraActions,
+  toTrash,
 }: {
   file: FileRow | null;
   open: boolean;
@@ -49,6 +50,8 @@ export function FileInfoDrawer({
   signAction?: React.ReactNode;
   /** More buttons in the action row (FileBrowser: Rename, Move). */
   extraActions?: React.ReactNode;
+  /** Delete moves the file to the Trash (FileBrowser): no confirm, the toast offers Undo. */
+  toTrash?: boolean;
 }) {
   const [previewing, setPreviewing] = useState(false);
   // What was last saved in this drawer; `file` is a snapshot from opening it.
@@ -156,7 +159,7 @@ export function FileInfoDrawer({
                   size="sm"
                   loading={isDeleting}
                   onClick={() => {
-                    if (confirm(`Delete "${file.fileName}"? This can't be undone.`)) onDelete();
+                    if (toTrash || confirm(`Delete "${file.fileName}"? This can't be undone.`)) onDelete();
                   }}
                 >
                   <Trash2 className="size-3.5" /> Delete

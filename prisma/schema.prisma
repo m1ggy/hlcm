@@ -575,6 +575,8 @@ model User {
   accessGrantsGiven             AccessGrant[]             @relation("AccessGrantGrantedBy")
   filesUploaded                 FileAsset[]               @relation("FileUploadedBy")
   fileFoldersCreated            FileFolder[]              @relation("FileFolderCreatedBy")
+  filesDeleted                  FileAsset[]               @relation("FileDeletedBy")
+  fileFoldersDeleted            FileFolder[]              @relation("FolderDeletedBy")
   fileVersionsUploaded          FileVersion[]             @relation("FileVersionUploadedBy")
   invoiceAttachmentsUploaded    InvoiceAttachment[]       @relation("InvoiceAttachmentUploadedBy")
   documentTemplatesCreated      DocumentTemplate[]        @relation("DocumentTemplateCreatedBy")
@@ -1884,6 +1886,12 @@ model FileAsset {
   folderId         String?
   // A file in the workspace's own library (Files page), not tied to any record.
   library          Boolean         @default(false)
+  // In the Trash (src/lib/file-trash.ts): hidden everywhere but the Trash
+  // view, purged for good 30 days after deletedAt. A folder and everything
+  // trashed with it share one deletedAt, which is how a restore finds them.
+  deletedAt        DateTime?
+  deletedBy        User?           @relation("FileDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  deletedById      String?
 
   versions            FileVersion[]
   signatureEvents     SignatureEvent[]
@@ -1921,6 +1929,11 @@ model FileFolder {
   createdById    String
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
+  // In the Trash (src/lib/file-trash.ts). A trashed folder only ever holds
+  // trashed folders and files.
+  deletedAt      DateTime?
+  deletedBy      User?        @relation("FolderDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  deletedById    String?
 
   files FileAsset[]
 

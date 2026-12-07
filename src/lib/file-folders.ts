@@ -30,23 +30,23 @@ export type FolderRow = {
 const MAX_NAME = 120;
 const MAX_DEPTH = 20;
 
-function ownerWhere(owner: FolderOwner) {
+export function ownerWhere(owner: FolderOwner) {
   if (owner.kind === "library") return { library: true };
   return owner.kind === "client" ? { clientId: owner.id } : { applicationId: owner.id };
 }
 
-function ownerOf(row: { clientId: string | null; applicationId: string | null; library: boolean }): FolderOwner | null {
+export function ownerOf(row: { clientId: string | null; applicationId: string | null; library: boolean }): FolderOwner | null {
   if (row.clientId) return { kind: "client", id: row.clientId };
   if (row.applicationId) return { kind: "application", id: row.applicationId };
   if (row.library) return { kind: "library", id: LIBRARY_ID };
   return null;
 }
 
-function sameOwner(a: FolderOwner | null, b: FolderOwner) {
+export function sameOwner(a: FolderOwner | null, b: FolderOwner) {
   return a !== null && a.kind === b.kind && a.id === b.id;
 }
 
-function auditEntity(owner: FolderOwner) {
+export function auditEntity(owner: FolderOwner) {
   return { entityType: owner.kind === "client" ? "Client" : owner.kind === "application" ? "Application" : "WorkspaceLibrary", entityId: owner.id };
 }
 
@@ -69,7 +69,7 @@ export function cleanFileName(raw: unknown): string {
   return name;
 }
 
-async function lockOwner(tx: TenantTx, owner: FolderOwner) {
+export async function lockOwner(tx: TenantTx, owner: FolderOwner) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`file_folders:${owner.kind}:${owner.id}`}))`;
 }
 
@@ -78,6 +78,7 @@ async function assertNameFree(tx: TenantTx, owner: FolderOwner, parentId: string
     where: {
       ...ownerWhere(owner),
       parentId,
+      deletedAt: null,
       name: { equals: name, mode: "insensitive" },
       ...(exceptId && { id: { not: exceptId } }),
     },
@@ -87,9 +88,9 @@ async function assertNameFree(tx: TenantTx, owner: FolderOwner, parentId: string
 }
 
 /** A sibling name that doesn't clash: "Name", then "Name (2)", "Name (3)"… */
-async function freeName(tx: TenantTx, owner: FolderOwner, parentId: string | null, name: string, exceptId?: string) {
+export async function freeName(tx: TenantTx, owner: FolderOwner, parentId: string | null, name: string, exceptId?: string) {
   const siblings = await tx.fileFolder.findMany({
-    where: { ...ownerWhere(owner), parentId, ...(exceptId && { id: { not: exceptId } }) },
+    where: { ...ownerWhere(owner), parentId, deletedAt: null, ...(exceptId && { id: { not: exceptId } }) },
     select: { name: true },
   });
   const taken = new Set(siblings.map((s) => s.name.toLowerCase()));
@@ -100,14 +101,14 @@ async function freeName(tx: TenantTx, owner: FolderOwner, parentId: string | nul
   }
 }
 
-/** Loads a folder and checks it belongs to `owner`; null id = top level. */
+/** Loads a live (not trashed) folder and checks it belongs to `owner`; null id = top level. */
 async function folderInOwner(tx: TenantTx | typeof db, owner: FolderOwner, folderId: string | null) {
   if (folderId === null) return null;
   const folder = await tx.fileFolder.findUnique({
     where: { id: folderId },
-    select: { id: true, parentId: true, name: true, clientId: true, applicationId: true, library: true },
+    select: { id: true, parentId: true, name: true, clientId: true, applicationId: true, library: true, deletedAt: true },
   });
-  if (!folder || !sameOwner(ownerOf(folder), owner)) {
+  if (!folder || folder.deletedAt || !sameOwner(ownerOf(folder), owner)) {
     throw new UserFacingError("That folder no longer exists");
   }
   return folder;
@@ -149,8 +150,8 @@ export async function resolveFolderId(raw: FormDataEntryValue | string | null | 
 
 export async function listFolders(owner: FolderOwner): Promise<FolderRow[]> {
   const folders = await db.fileFolder.findMany({
-    where: ownerWhere(owner),
-    select: { id: true, parentId: true, name: true, _count: { select: { files: true } } },
+    where: { ...ownerWhere(owner), deletedAt: null },
+    select: { id: true, parentId: true, name: true, _count: { select: { files: { where: { deletedAt: null } } } } },
     orderBy: { name: "asc" },
   });
   return folders.map(({ _count, ...f }) => ({ ...f, fileCount: _count.files }));
@@ -212,7 +213,7 @@ export async function moveFolder(owner: FolderOwner, folderId: string, newParent
 
 // 1 = the folder alone, 2 = it has subfolders, …
 async function deepestBelow(tx: TenantTx, owner: FolderOwner, folderId: string) {
-  const all = await tx.fileFolder.findMany({ where: ownerWhere(owner), select: { id: true, parentId: true } });
+  const all = await tx.fileFolder.findMany({ where: { ...ownerWhere(owner), deletedAt: null }, select: { id: true, parentId: true } });
   const kids = new Map<string, string[]>();
   for (const f of all) if (f.parentId) kids.set(f.parentId, [...(kids.get(f.parentId) ?? []), f.id]);
   const depth = (id: string, guard: number): number =>
@@ -221,20 +222,22 @@ async function deepestBelow(tx: TenantTx, owner: FolderOwner, folderId: string) 
 }
 
 /**
- * Deletes a folder without deleting anything in it: its files and subfolders
+ * Removes a folder but keeps everything in it: its files and subfolders
  * move up to its parent. A subfolder whose name is already taken there gets
- * " (2)" added. Files are never deleted by removing a folder.
+ * " (2)" added. (To delete the contents too, src/lib/file-trash.ts.)
  */
 export async function deleteFolder(owner: FolderOwner, folderId: string, actorId: string) {
   const name = await db.$transaction(async (tx) => {
     await lockOwner(tx, owner);
     const folder = await folderInOwner(tx, owner, folderId);
     if (!folder) throw new UserFacingError("That folder no longer exists");
+    // Trashed files and subfolders move up too: they still remember where
+    // to go back to, and the parent row has to be free to delete.
     await tx.fileAsset.updateMany({ where: { folderId }, data: { folderId: folder.parentId } });
-    const children = await tx.fileFolder.findMany({ where: { parentId: folderId }, select: { id: true, name: true } });
+    const children = await tx.fileFolder.findMany({ where: { parentId: folderId }, select: { id: true, name: true, deletedAt: true } });
     for (const child of children) {
       // The folder being deleted doesn't count as a clash.
-      const childName = await freeName(tx, owner, folder.parentId, child.name, folderId);
+      const childName = child.deletedAt ? child.name : await freeName(tx, owner, folder.parentId, child.name, folderId);
       await tx.fileFolder.update({ where: { id: child.id }, data: { parentId: folder.parentId, name: childName } });
     }
     await tx.fileFolder.delete({ where: { id: folderId } });
@@ -252,7 +255,7 @@ export async function moveFiles(owner: FolderOwner, fileIds: string[], folderId:
     await lockOwner(tx, owner);
     const target = await folderInOwner(tx, owner, folderId);
     const found = await tx.fileAsset.findMany({
-      where: { id: { in: ids }, ...ownerWhere(owner), correspondenceId: null },
+      where: { id: { in: ids }, ...ownerWhere(owner), correspondenceId: null, deletedAt: null },
       select: { id: true, fileName: true },
     });
     if (found.length !== ids.length) throw new UserFacingError("Some of those files are gone — refresh and try again");
@@ -288,7 +291,7 @@ export async function ensureFolderPaths(
       await lockOwner(tx, owner);
       await folderInOwner(tx, owner, baseFolderId);
       const baseDepth = (await ancestry(tx, baseFolderId)).length;
-      const existing = await tx.fileFolder.findMany({ where: ownerWhere(owner), select: { id: true, parentId: true, name: true } });
+      const existing = await tx.fileFolder.findMany({ where: { ...ownerWhere(owner), deletedAt: null }, select: { id: true, parentId: true, name: true } });
       const byKey = new Map(existing.map((f) => [`${f.parentId ?? ""}/${f.name.toLowerCase()}`, f.id]));
       const out: Record<string, string> = {};
       for (const { path, parts } of split) {
