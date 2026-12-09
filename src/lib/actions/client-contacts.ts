@@ -65,7 +65,11 @@ export async function updateClientContact(id: string, formData: FormData) {
   const parsed = updateSchema.parse(readFields(formData));
 
   const before = await db.clientContact.findUniqueOrThrow({ where: { id } });
-  const contact = await db.clientContact.update({ where: { id }, data: parsed });
+  // A field left blank clears it: undefined would tell Prisma "no change".
+  const contact = await db.clientContact.update({
+    where: { id },
+    data: { name: parsed.name, role: parsed.role ?? null, email: parsed.email ?? null, phone: parsed.phone ?? null },
+  });
 
   await recordAudit({
     entityType: "Client",

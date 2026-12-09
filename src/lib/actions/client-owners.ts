@@ -75,7 +75,13 @@ export async function updateClientOwner(id: string, formData: FormData) {
   const before = await db.clientOwner.findUniqueOrThrow({ where: { id } });
   const owner = await db.clientOwner.update({
     where: { id },
-    data: { ...rest, ownershipPercentage: toPercentage(ownershipPercentage) ?? null },
+    // A field left blank clears it: undefined would tell Prisma "no change".
+    data: {
+      name: rest.name,
+      email: rest.email ?? null,
+      phone: rest.phone ?? null,
+      ownershipPercentage: toPercentage(ownershipPercentage) ?? null,
+    },
   });
 
   await recordAudit({
