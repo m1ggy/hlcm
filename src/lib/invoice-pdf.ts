@@ -7,7 +7,7 @@
 // the emailed copy and the downloaded copy are always identical.
 import { currentOrganization } from "@/lib/db";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
-import { displayInvoiceNumber, formatCalendarDate, invoiceContact, lineBalances } from "@/lib/invoice-format";
+import { displayInvoiceNumber, formatCalendarDate, handledByName, invoiceContact, lineBalances, ownerNamesLabel } from "@/lib/invoice-format";
 import { type QuantityLabelId, type SenderDetails } from "@/lib/pdf-templates/options";
 import { formatMoney } from "@/lib/money";
 
@@ -210,6 +210,10 @@ export type InvoicePdfInput = {
     reference?: string | null;
     payerName?: string | null;
   }[];
+  /** "Handled By" on every layout — the picked staff member, else the
+   * creator (see handledByName). "Owner's Name" comes from client.owners. */
+  createdBy?: { name: string } | null;
+  handledBy?: { name: string } | null;
   /** Which InvoiceProfile this invoice was billed under — see src/lib/invoice-profiles.ts. */
   logo?: { bytes: Uint8Array; mimeType: string } | null;
   footerText?: string | null;
@@ -309,6 +313,11 @@ export async function generateInvoicePdf(invoice: InvoicePdfInput): Promise<Uint
     page.drawText(`Due: ${formatCalendarDate(invoice.dueDate)}`, { x: rightX, y: ry, size: 10, font });
     ry -= 15;
   }
+  const handledBy = handledByName(invoice);
+  if (handledBy) {
+    drawFitted(page, `Handled By: ${handledBy}`, { x: rightX, y: ry, size: 10, minSize: 7, maxWidth: right - rightX, font });
+    ry -= 15;
+  }
 
   cursor.y -= 60;
   const project = projectLabel(invoice.client);
@@ -346,7 +355,12 @@ export async function generateInvoicePdf(invoice: InvoicePdfInput): Promise<Uint
   // The client's contact (name and email), so the invoice reaches and is
   // matched to the right person.
   const contact = recipient ? null : invoiceContact(invoice.client);
-  for (const line of [contact?.name ? `Attn: ${contact.name}` : "", contact?.email ?? ""].filter(Boolean)) {
+  const owners = ownerNamesLabel(invoice.client);
+  for (const line of [
+    owners ? `Owner's Name: ${owners}` : "",
+    contact?.name ? `Attn: ${contact.name}` : "",
+    contact?.email ?? "",
+  ].filter(Boolean)) {
     drawWrappedTextPaged(cursor, line, { x: MARGIN, font, size: 10, maxWidth: leftWidth, lineHeight: 14, color: rgb(0.3, 0.3, 0.3) });
   }
   const addressLine = recipient

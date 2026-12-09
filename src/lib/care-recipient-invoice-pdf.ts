@@ -8,7 +8,7 @@
 // drawing helpers (wrapText, drawFitted, PageCursor, money,
 // drawLogoOrName, PAGE_SIZE, MARGIN) with invoice-pdf.ts rather than duplicating them.
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
-import { displayInvoiceNumber, formatCalendarDate, formatCalendarWeekday } from "@/lib/invoice-format";
+import { displayInvoiceNumber, formatCalendarDate, formatCalendarWeekday, handledByName, ownerNamesLabel } from "@/lib/invoice-format";
 import {
   PAGE_SIZE,
   MARGIN,
@@ -302,8 +302,14 @@ export async function generateCareRecipientInvoicePdf(input: CareRecipientInvoic
   // separate invoices for the same recipient print the identical
   // account-wide number as if it were each one's own amount due.
   const currentBalance = total - (input.amountPaid ?? 0);
+  // The agency's owner(s) and the staff member handling this invoice —
+  // the billing side, so they sit with the invoice details, not Bill To.
+  const owners = ownerNamesLabel(input.client);
+  const handledBy = handledByName(input);
   const rightLines = [
     `Invoice ID#: ${displayInvoiceNumber(input)}`,
+    ...(owners ? [`Owner's Name: ${owners}`] : []),
+    ...(handledBy ? [`Handled By: ${handledBy}`] : []),
     `Period: ${formatCalendarDate(period.start)} - ${formatCalendarDate(period.end)}`,
     `Invoice Date: ${formatCalendarDate(input.issueDate)}`,
     `Due: ${input.dueDate ? formatCalendarDate(input.dueDate) : "Upon Receipt"}`,

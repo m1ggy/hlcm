@@ -3,7 +3,7 @@ import Link from "next/link";
 import { TriangleAlert, PenLine, Download } from "lucide-react";
 import { getInvoice, getInvoiceAuditLog } from "@/lib/actions/invoices";
 import { listInvoiceAttachments } from "@/lib/actions/invoice-attachments";
-import { displayInvoiceNumber, displayReceiptNumber, formatCalendarDate, invoiceContact, lineBalances } from "@/lib/invoice-format";
+import { displayInvoiceNumber, displayReceiptNumber, formatCalendarDate, invoiceContact, lineBalances, ownerNamesLabel } from "@/lib/invoice-format";
 import { listClients } from "@/lib/actions/clients";
 import { listApplications } from "@/lib/actions/applications";
 import { InvoiceStatusBadge, isInvoiceOverdue, isManualInvoice } from "@/components/invoices/invoice-status-badge";
@@ -17,6 +17,8 @@ import { PdfPreviewDialog } from "@/components/invoices/pdf-preview-dialog";
 import { DEFAULT_PDF_TEMPLATE } from "@/lib/pdf-templates/options";
 import { AuditLogPanel } from "@/components/applications/audit-log-panel";
 import { InvoiceServicePicker } from "@/components/invoices/invoice-service-picker";
+import { InvoiceHandledByPicker } from "@/components/invoices/invoice-handled-by-picker";
+import { listAssignableUsers } from "@/lib/actions/applications";
 import { listClientServices } from "@/lib/actions/client-services";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -44,13 +46,19 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
     throw error;
   }
 
-  const [auditLog, clients, applications, attachments, clientServices] = await Promise.all([
+  const [auditLog, clients, applications, attachments, clientServices, staff] = await Promise.all([
     getInvoiceAuditLog(id),
     listClients({ filter: "all" }),
     listApplications(),
     listInvoiceAttachments(id),
     listClientServices(invoice.client.id, { includeArchived: true }),
+    listAssignableUsers(),
   ]);
+  // "Handled By" on the PDF: the picked user, else the creator. Whoever it
+  // is stays in the list even if they've since been deactivated.
+  const handledBy = invoice.handledBy ?? invoice.createdBy;
+  const handlerChoices = staff.some((u) => u.id === handledBy.id) ? staff : [handledBy, ...staff];
+  const owners = ownerNamesLabel(invoice.client);
   // Archived services stay pickable only if this invoice is already on one.
   const serviceChoices = clientServices.filter((s) => s.active || s.id === invoice.clientServiceId);
 
@@ -376,6 +384,14 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                   {invoice.client.businessName ?? invoice.client.name}
                 </Link>
               </div>
+              {owners && (
+                <div className="flex justify-between gap-3">
+                  <span className="shrink-0 text-muted-foreground" title="Printed on the invoice PDF">
+                    Owner&apos;s Name
+                  </span>
+                  <span className="min-w-0 text-right [overflow-wrap:anywhere]">{owners}</span>
+                </div>
+              )}
               {serviceChoices.length > 0 && (
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-muted-foreground" title="Which of the client's services this counts toward">
@@ -450,6 +466,16 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                   />
                 </div>
               )}
+              <div className="flex items-center justify-between gap-3">
+                <span className="shrink-0 text-muted-foreground" title="Printed as &quot;Handled By&quot; on the invoice PDF">
+                  Handled by
+                </span>
+                <InvoiceHandledByPicker
+                  invoiceId={invoice.id}
+                  users={handlerChoices.map((u) => ({ id: u.id, name: u.name }))}
+                  value={handledBy.id}
+                />
+              </div>
               <div className="flex justify-between gap-3">
                 <span className="shrink-0 text-muted-foreground">Created by</span>
                 <span className="min-w-0 text-right [overflow-wrap:anywhere]">{invoice.createdBy.name}</span>

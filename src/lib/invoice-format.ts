@@ -98,6 +98,19 @@ export function lineBalances(
  * their first owner. The email falls back to the business email. Printed
  * under Bill To on the PDF, and the default "Paid by" for a new payment.
  */
+/** "Owner's Name" on an invoice PDF — every owner on file, in the order
+ * they were added, comma-separated; null when the client has none. */
+export function ownerNamesLabel(client: { owners?: { name: string }[] }): string | null {
+  const names = (client.owners ?? []).map((o) => o.name.trim()).filter(Boolean);
+  return names.length > 0 ? names.join(", ") : null;
+}
+
+/** "Handled By" on an invoice PDF — the staff member picked on the invoice
+ * page (Invoice.handledBy), else whoever created it. */
+export function handledByName(invoice: { handledBy?: { name: string } | null; createdBy?: { name: string } | null }): string | null {
+  return invoice.handledBy?.name || invoice.createdBy?.name || null;
+}
+
 export function invoiceContact(client: {
   businessEmail?: string | null;
   contacts?: { name: string; email: string | null }[];

@@ -20,7 +20,9 @@ export const invoiceInclude = {
       name: true,
       businessName: true,
       businessEmail: true,
-      owners: { select: { email: true, name: true }, orderBy: { createdAt: "asc" }, take: 1 },
+      // All of them for the PDF's "Owner's Name" (ownerNamesLabel); the first
+      // is also the fallback email/Attn (invoiceContact).
+      owners: { select: { email: true, name: true }, orderBy: { createdAt: "asc" } },
       // The client's first contact — the invoice's "Attn:" (see invoiceContact).
       contacts: { select: { name: true, email: true }, orderBy: { createdAt: "asc" }, take: 1 },
       stripeCustomerId: true,
@@ -59,6 +61,8 @@ export const invoiceInclude = {
     },
   },
   createdBy: { select: { id: true, name: true } },
+  // "Handled By" on the PDF; null = the creator (see handledByName).
+  handledBy: { select: { id: true, name: true } },
   lineItems: { orderBy: { sortOrder: "asc" as const } },
   payments: {
     include: {

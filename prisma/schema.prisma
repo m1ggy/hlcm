@@ -592,6 +592,7 @@ model User {
   wisePayoutsReceived           WiseTransaction[]         @relation("WiseTransactionPayee")
   wisePayoutsInitiated          WiseTransaction[]         @relation("WiseTransactionInitiatedBy")
   invoicesCreated               Invoice[]                 @relation("InvoiceCreatedBy")
+  invoicesHandled               Invoice[]                 @relation("InvoiceHandledBy")
   paymentsRecorded              Payment[]                 @relation("PaymentRecordedBy")
   clientGroupsCreated           ClientGroup[]             @relation("ClientGroupCreatedBy")
   breakDeductionsFor            TimesheetBreakDeduction[] @relation("TimesheetBreakDeductionUser")
@@ -2520,6 +2521,12 @@ model Invoice {
   importedAt        DateTime?
   createdBy         User      @relation("InvoiceCreatedBy", fields: [createdById], references: [id])
   createdById       String
+  // "Invoice Handled By" on the PDF — the staff member responsible for
+  // this invoice. Null means the creator (createdBy) handles it; set from
+  // the invoice page's Handled by picker (setInvoiceHandledBy). SetNull so
+  // removing a user never blocks or destroys a historical invoice.
+  handledBy         User?     @relation("InvoiceHandledBy", fields: [handledById], references: [id], onDelete: SetNull)
+  handledById       String?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 

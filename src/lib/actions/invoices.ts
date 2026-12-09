@@ -133,6 +133,42 @@ export async function setInvoiceService(id: string, clientServiceId: string) {
   });
 }
 
+// The invoice page's "Handled by" row — who prints as "Handled By" on the
+// PDF. Editable at any status; picking the creator again stores null (the
+// default), so the field only ever holds a real override.
+export async function setInvoiceHandledBy(id: string, userId: string) {
+  return toActionResult(async () => {
+    const session = await requireRole(MANAGE_ROLES);
+    const before = await db.invoice.findUniqueOrThrow({
+      where: { id },
+      include: { createdBy: { select: { name: true } }, handledBy: { select: { name: true } } },
+    });
+    const user = await db.user.findFirst({ where: { id: userId, active: true }, select: { id: true, name: true } });
+    if (!user) throw new UserFacingError("That user isn't available");
+    const next = user.id === before.createdById ? null : user.id;
+    if (next === before.handledById) return;
+
+    const invoice = await db.invoice.update({
+      where: { id },
+      // The PDF changes, so a copy already emailed is now out of date.
+      data: { handledById: next, editedAfterSendAt: before.lastSentAt ? new Date() : undefined },
+    });
+    await recordAudit({
+      entityType: "Invoice",
+      entityId: id,
+      action: "update",
+      actorId: session.user.id,
+      field: "handledBy",
+      oldValue: (before.handledBy ?? before.createdBy).name,
+      newValue: user.name,
+    });
+
+    revalidatePath("/invoices");
+    revalidatePath(`/invoices/${id}`);
+    revalidatePath(`/clients/${invoice.clientId}`);
+  });
+}
+
 export async function getInvoice(id: string) {
   await requireRole(MANAGE_ROLES);
   return db.invoice.findUniqueOrThrow({ where: { id }, include: invoiceInclude });

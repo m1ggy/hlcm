@@ -9,7 +9,7 @@
 import { currentOrganization } from "@/lib/db";
 import { PDFDocument, StandardFonts, rgb, type PDFPage } from "pdf-lib";
 import { PAGE_SIZE, drawFitted, embedPdfFont, fitText, money, wrapText, type InvoicePdfInput } from "@/lib/invoice-pdf";
-import { displayInvoiceNumber, invoiceContact, lineBalances } from "@/lib/invoice-format";
+import { displayInvoiceNumber, handledByName, invoiceContact, lineBalances, ownerNamesLabel } from "@/lib/invoice-format";
 import { DEFAULT_TIMEZONE, toDateInputValue } from "@/lib/time-entries";
 import {
   BOTTOM_LIMIT,
@@ -102,6 +102,9 @@ export async function generateModernInvoicePdf(invoice: InvoicePdfInput): Promis
   // what shortDate expects.
   const statementDate = new Date(toDateInputValue(new Date(), DEFAULT_TIMEZONE));
 
+  const handledBy = handledByName(invoice);
+  const owners = ownerNamesLabel(invoice.client);
+
   let page = pdfDoc.addPage(PAGE_SIZE);
   const ruleTop = await drawModernHeader(pdfDoc, page, fonts, {
     title: "INVOICE",
@@ -110,6 +113,7 @@ export async function generateModernInvoicePdf(invoice: InvoicePdfInput): Promis
       { label: "Issued:", value: shortDate(invoice.issueDate) },
       { label: "Statement as of:", value: shortDate(statementDate) },
       { label: "Due:", value: invoice.dueDate ? shortDate(invoice.dueDate) : "Upon receipt" },
+      ...(handledBy ? [{ label: "Handled By:", value: handledBy }] : []),
     ],
     logo: invoice.logo,
     profileName,
@@ -137,6 +141,7 @@ export async function generateModernInvoicePdf(invoice: InvoicePdfInput): Promis
         label: "Client / Company Name:  ",
         value: (recipient ? recipient.billingContactName || recipient.name : invoice.client.businessName ?? invoice.client.name).toUpperCase(),
       },
+      ...(owners ? [{ label: "Owner's Name: ", value: owners }] : []),
       ...(attn ? [{ label: "Attn: ", value: attn }] : []),
       ...(contact?.email ? [{ label: "Email: ", value: contact.email }] : []),
       ...(address ? [{ label: "Address / City / State: ", value: address }] : []),
