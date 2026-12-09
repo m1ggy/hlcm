@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getInvoice } from "@/lib/actions/invoices";
 import { computeOutstandingAccountBalance } from "@/lib/actions/care-recipient-invoices";
+import { loadToBePaid } from "@/lib/invoice-to-be-paid";
 import { renderInvoicePdf, profilePdfFields } from "@/lib/pdf-templates";
 import { pdfDisposition, resolvePdfTemplate } from "@/lib/pdf-templates/options";
 import { generateCareRecipientInvoicePdf } from "@/lib/care-recipient-invoice-pdf";
@@ -24,7 +25,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
           outstandingAccountBalance: await computeOutstandingAccountBalance(invoice.careRecipient.id),
         })
       : await renderInvoicePdf(
-          { ...invoice, logo, ...profilePdfFields(profile) },
+          { ...invoice, logo, ...profilePdfFields(profile), toBePaid: await loadToBePaid(invoice) },
           resolvePdfTemplate(invoice.pdfTemplate, profile?.invoiceTemplate)
         );
 

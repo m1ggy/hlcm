@@ -8,6 +8,7 @@ import { recordAudit } from "@/lib/audit";
 import { friendlyPrismaError } from "@/lib/prisma-errors";
 import { sendEmail, renderEmailLayout, getEmailBranding } from "@/lib/email";
 import { generateCareRecipientInvoicePdf } from "@/lib/care-recipient-invoice-pdf";
+import { loadToBePaid } from "@/lib/invoice-to-be-paid";
 import { renderInvoicePdf, renderReceiptPdf, profilePdfFields } from "@/lib/pdf-templates";
 import { resolvePdfTemplate } from "@/lib/pdf-templates/options";
 import { saveBuffer, readStoredFile, deleteStoredFile } from "@/lib/storage";
@@ -1190,7 +1191,7 @@ async function sendManualInvoicePdfImpl(id: string, formData?: FormData) {
         outstandingAccountBalance: await computeOutstandingAccountBalance(invoice.careRecipient.id),
       })
     : await renderInvoicePdf(
-        { ...invoice, logo, ...profilePdfFields(profile) },
+        { ...invoice, logo, ...profilePdfFields(profile), toBePaid: await loadToBePaid(invoice) },
         resolvePdfTemplate(invoice.pdfTemplate, profile?.invoiceTemplate)
       );
   const amountDue = (invoice.total ?? 0) - (invoice.amountPaid ?? 0);

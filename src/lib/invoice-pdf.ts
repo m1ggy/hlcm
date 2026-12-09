@@ -7,7 +7,17 @@
 // the emailed copy and the downloaded copy are always identical.
 import { currentOrganization } from "@/lib/db";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
-import { displayInvoiceNumber, formatCalendarDate, handledByName, invoiceContact, lineBalances, ownerNamesLabel } from "@/lib/invoice-format";
+import {
+  calendarDay,
+  displayInvoiceNumber,
+  formatCalendarDate,
+  handledByName,
+  invoiceContact,
+  lineBalances,
+  ownerNamesLabel,
+  type ToBePaidRow,
+} from "@/lib/invoice-format";
+import { DEFAULT_TIMEZONE, toDateInputValue } from "@/lib/time-entries";
 import { type QuantityLabelId, type SenderDetails } from "@/lib/pdf-templates/options";
 import { formatMoney } from "@/lib/money";
 
@@ -224,7 +234,15 @@ export type InvoicePdfInput = {
   /** The profile's heading for the quantity column; unset keeps the old
    * Hours (manual) / Quantity (Stripe-bound) default. */
   quantityLabel?: QuantityLabelId | null;
+  /** The client's open invoices, this one included — the "To be paid"
+   * section (Classic and Modern). Empty/absent hides it (see loadToBePaid). */
+  toBePaid?: ToBePaidRow[];
 };
+
+/** Past its due date as of today where the business is. */
+export function isPastDue(row: ToBePaidRow): boolean {
+  return !!row.dueDate && calendarDay(row.dueDate) < toDateInputValue(new Date(), DEFAULT_TIMEZONE);
+}
 
 export const money = formatMoney;
 
@@ -460,6 +478,63 @@ export async function generateInvoicePdf(invoice: InvoicePdfInput): Promise<Uint
     color: rgb(0.1, 0.4, 0.2),
   });
   cursor.y -= 16;
+
+  // To be paid — every open invoice on the client's account, so they see
+  // the whole balance and not just this invoice's.
+  if (invoice.toBePaid?.length) {
+    const tbp = [
+      { label: "Invoice", x: MARGIN, width: 130 },
+      { label: "Issued", x: MARGIN + 136, width: 80 },
+      { label: "Due", x: MARGIN + 222, width: 110 },
+      { label: "Total", x: MARGIN + 338, width: 76, right: true },
+      { label: "Balance", x: MARGIN + 420, width: right - MARGIN - 420, right: true },
+    ];
+    const drawTbpHeader = () => {
+      for (const col of tbp) {
+        const w = boldFont.widthOfTextAtSize(col.label, 9);
+        cursor.page.drawText(col.label, { x: col.right ? col.x + col.width - w : col.x, y: cursor.y, size: 9, font: boldFont });
+      }
+      cursor.y -= 6;
+      cursor.page.drawLine({ start: { x: MARGIN, y: cursor.y }, end: { x: right, y: cursor.y }, thickness: 0.75, color: rgb(0.7, 0.7, 0.7) });
+      cursor.y -= 15;
+    };
+    cursor.ensure(80);
+    cursor.page.drawText("To be paid", { x: MARGIN, y: cursor.y, size: 12, font: boldFont });
+    cursor.y -= 14;
+    cursor.page.drawText("All open invoices on your account", { x: MARGIN, y: cursor.y, size: 9, font, color: rgb(0.45, 0.45, 0.45) });
+    cursor.y -= 18;
+    drawTbpHeader();
+    for (const [n, row] of invoice.toBePaid.entries()) {
+      // The last row keeps the total with it.
+      if (cursor.ensure(n === invoice.toBePaid.length - 1 ? 50 : 16)) drawTbpHeader();
+      const f = row.current ? boldFont : font;
+      const late = isPastDue(row);
+      const cells = [
+        row.current ? `${row.number} (this invoice)` : row.number,
+        formatCalendarDate(row.issueDate),
+        row.dueDate ? `${formatCalendarDate(row.dueDate)}${late ? " - Overdue" : ""}` : "Upon receipt",
+        money(row.total),
+        money(row.balance),
+      ];
+      tbp.forEach((col, i) =>
+        drawFitted(cursor.page, cells[i], {
+          ...(col.right ? { right: col.x + col.width } : { x: col.x }),
+          y: cursor.y,
+          size: 9,
+          font: f,
+          maxWidth: col.width,
+          color: i === 2 && late ? rgb(0.7, 0.15, 0.12) : undefined,
+        })
+      );
+      cursor.y -= 15;
+    }
+    cursor.ensure(24);
+    cursor.page.drawLine({ start: { x: tbp[3].x, y: cursor.y + 10 }, end: { x: right, y: cursor.y + 10 }, thickness: 0.5, color: rgb(0.8, 0.8, 0.8) });
+    cursor.page.drawText("Total to be paid", { x: tbp[3].x - 40, y: cursor.y - 4, size: 11, font: boldFont });
+    const owed = invoice.toBePaid.reduce((sum, r) => sum + r.balance, 0);
+    drawFitted(cursor.page, money(owed), { right, y: cursor.y - 4, size: 11, font: boldFont, maxWidth: tbp[4].width });
+    cursor.y -= 34;
+  }
 
   if (invoice.notes) {
     cursor.ensure(30);

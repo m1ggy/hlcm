@@ -109,7 +109,7 @@ beforeAll(async () => {
   await t.visitShift.create({ data: { careRecipientId: recipient.id, caregiverId: gabe.id, weekday: 5, startMinute: 22 * 60, endMinute: 2 * 60, createdById: m.id } });
 
   // An unpaid invoice due Dec 5, and a paid one.
-  await t.invoice.create({ data: { clientId: client.id, status: "SENT", dueDate: new Date("2026-12-05"), createdById: a.id } });
+  await t.invoice.create({ data: { clientId: client.id, status: "SENT", total: 1200, amountPaid: 200, dueDate: new Date("2026-12-05"), createdById: a.id } });
   await t.invoice.create({ data: { clientId: client.id, status: "PAID", dueDate: new Date("2026-12-05"), createdById: a.id } });
 });
 
@@ -186,7 +186,9 @@ describe("calendarItems", () => {
   it("invoices: unpaid only, for invoice roles, never on a teammate's calendar", async () => {
     const mine = await inOrg(() => calendarItems(accountant, { ...WEEK, layers: ["invoices"] }));
     expect(mine).toHaveLength(1);
-    expect(mine[0]).toMatchObject({ start: "2026-12-05", status: "Sent" });
+    // Past its due date (today is after Dec 5, 2026): marked overdue, with what's still owed.
+    expect(mine[0]).toMatchObject({ start: "2026-12-05", status: "Overdue" });
+    expect(mine[0].title).toMatch(/^Overdue: \$1,000\.00 · /);
     const theirs = await inOrg(() => calendarItems(accountant, { ...WEEK, person: va.userId, layers: ["invoices"] }));
     expect(theirs).toEqual([]);
     const staff = await inOrg(() => calendarItems(va, { ...WEEK, layers: ["invoices"] }));

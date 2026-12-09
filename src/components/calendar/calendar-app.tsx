@@ -870,6 +870,7 @@ function Chip({
       className={cn(
         "flex w-full items-center gap-1 truncate rounded px-1.5 py-0.5 text-left text-xs hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         item.allDay ? cn("border-l-[3px]", LAYER_STYLES[item.layer].chip) : "hover:bg-muted",
+        item.layer === "invoices" && item.status === "Overdue" && "border-red-600 bg-red-100 text-red-950 dark:bg-red-950 dark:text-red-100",
         continuesLeft && "rounded-l-none border-l-0 pl-2",
         continuesRight && "rounded-r-none",
         item.done && "line-through opacity-60",

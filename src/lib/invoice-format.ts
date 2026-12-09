@@ -120,3 +120,88 @@ export function invoiceContact(client: {
   if (!person) return client.businessEmail ? { name: "", email: client.businessEmail } : null;
   return { name: person.name, email: person.email || client.businessEmail || null };
 }
+
+/** "YYYY-MM-DD" of a stored calendar date (dueDate/issueDate are UTC midnight). */
+export function calendarDay(date: Date | string): string {
+  return (typeof date === "string" ? new Date(date) : date).toISOString().slice(0, 10);
+}
+
+/** Whole days from `today` ("YYYY-MM-DD") to the due date: negative = overdue. */
+export function daysUntilDue(dueDate: Date | string, today: string): number {
+  return Math.round((Date.parse(calendarDay(dueDate)) - Date.parse(today)) / 86_400_000);
+}
+
+/** "Due today", "Due in 3 days", "5 days overdue". */
+export function dueInLabel(days: number): string {
+  if (days === 0) return "Due today";
+  if (days === 1) return "Due tomorrow";
+  if (days > 0) return `Due in ${days} days`;
+  return days === -1 ? "1 day overdue" : `${-days} days overdue`;
+}
+
+export const DUE_BUCKETS = ["overdue", "week", "month", "later", "none"] as const;
+export type DueBucket = (typeof DUE_BUCKETS)[number];
+export const DUE_BUCKET_LABELS: Record<DueBucket, string> = {
+  overdue: "Overdue",
+  week: "Due in the next 7 days",
+  month: "Due in 8–30 days",
+  later: "Due later",
+  none: "No due date",
+};
+
+/** Which "Upcoming payments" section an open invoice falls in. */
+export function dueBucket(dueDate: Date | string | null, today: string): DueBucket {
+  if (!dueDate) return "none";
+  const days = daysUntilDue(dueDate, today);
+  if (days < 0) return "overdue";
+  if (days <= 7) return "week";
+  if (days <= 30) return "month";
+  return "later";
+}
+
+/** One row of the PDF's "To be paid" section — see toBePaidRows. */
+export type ToBePaidRow = {
+  number: string;
+  issueDate: Date;
+  dueDate: Date | null;
+  total: number;
+  balance: number;
+  /** The invoice the PDF is for. */
+  current: boolean;
+};
+
+/**
+ * The client's open invoices for an invoice PDF's "To be paid" section,
+ * earliest due first (no due date last). Empty when nothing besides the
+ * invoice itself is open — the section would only repeat its own total.
+ */
+export function toBePaidRows(
+  currentId: string,
+  invoices: {
+    id: string;
+    seq: number;
+    stripeInvoiceNumber: string | null;
+    invoiceNumber: string | null;
+    status: string;
+    total: number | null;
+    amountPaid: number | null;
+    issueDate: Date;
+    dueDate: Date | null;
+  }[]
+): ToBePaidRow[] {
+  const open = invoices
+    .map((i) => ({ invoice: i, balance: outstandingBalance(i) }))
+    .filter((r) => r.balance > 0);
+  if (!open.some((r) => r.invoice.id !== currentId)) return [];
+  const key = (d: Date | null) => (d ? d.getTime() : Number.MAX_SAFE_INTEGER);
+  return open
+    .sort((a, b) => key(a.invoice.dueDate) - key(b.invoice.dueDate) || a.invoice.issueDate.getTime() - b.invoice.issueDate.getTime())
+    .map(({ invoice, balance }) => ({
+      number: displayInvoiceNumber(invoice),
+      issueDate: invoice.issueDate,
+      dueDate: invoice.dueDate,
+      total: invoice.total ?? 0,
+      balance,
+      current: invoice.id === currentId,
+    }));
+}

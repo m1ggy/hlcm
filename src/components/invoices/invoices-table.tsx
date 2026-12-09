@@ -3,7 +3,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { InvoiceStatusBadge, INVOICE_STATUS_LABELS, InvoiceStatusValue, isInvoiceOverdue, isManualInvoice } from "./invoice-status-badge";
-import { displayInvoiceNumber, formatCalendarDate, outstandingBalance } from "@/lib/invoice-format";
+import {
+  DUE_BUCKETS,
+  DUE_BUCKET_LABELS,
+  daysUntilDue,
+  displayInvoiceNumber,
+  dueBucket,
+  dueInLabel,
+  formatCalendarDate,
+  outstandingBalance,
+  type DueBucket,
+} from "@/lib/invoice-format";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -52,6 +62,10 @@ type InvoiceRow = {
 const FILTER_KEY = "hclm:invoices-filter";
 const GROUP_KEY = "hclm:invoices-group-by";
 const PROFILE_FILTER_KEY = "hclm:invoices-profile-filter";
+const VIEW_KEY = "hclm:invoices-view";
+// "list" is every invoice (status chips, grouping); "upcoming" is just what's
+// still owed, by when it's due — a collections worklist.
+type View = "list" | "upcoming";
 type Filter = "all" | InvoiceStatusValue;
 // "client" is the default and matches the old boolean key's "true" — kept
 // as a distinct localStorage key (GROUP_KEY) rather than reusing the old
@@ -103,6 +117,7 @@ export function InvoicesTable({ invoices }: { invoices: InvoiceRow[] }) {
   // scoped to one billing identity (e.g. "just this Client Group's own
   // letterhead, grouped by client").
   const [profileFilter, setProfileFilter] = useState<string>(ALL_PROFILES_KEY);
+  const [view, setView] = useState<View>("list");
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -112,6 +127,8 @@ export function InvoicesTable({ invoices }: { invoices: InvoiceRow[] }) {
       if (savedGroup === "client" || savedGroup === "all") setGroupMode(savedGroup);
       const savedProfile = window.localStorage.getItem(PROFILE_FILTER_KEY);
       if (savedProfile) setProfileFilter(savedProfile);
+      const savedView = window.localStorage.getItem(VIEW_KEY);
+      if (savedView === "list" || savedView === "upcoming") setView(savedView);
     }, 0);
     return () => clearTimeout(id);
   }, []);
@@ -124,6 +141,11 @@ export function InvoicesTable({ invoices }: { invoices: InvoiceRow[] }) {
   function changeGrouping(next: GroupMode) {
     setGroupMode(next);
     window.localStorage.setItem(GROUP_KEY, next);
+  }
+
+  function changeView(next: View) {
+    setView(next);
+    window.localStorage.setItem(VIEW_KEY, next);
   }
 
   function changeProfileFilter(next: string) {
@@ -160,13 +182,14 @@ export function InvoicesTable({ invoices }: { invoices: InvoiceRow[] }) {
   // projects — a voided invoice is done, nothing left to act on, and
   // shouldn't clutter the main list. It's still one click away via its own
   // "Void" chip, same as archived items get their own explicit view.
+  const inProfile = (invoice: InvoiceRow) => {
+    if (profileFilter === ALL_PROFILES_KEY) return true;
+    if (profileFilter === NO_PROFILE_KEY) return !invoice.invoiceProfile;
+    return invoice.invoiceProfile?.id === profileFilter;
+  };
   const filtered = searched
     .filter((invoice) => (filter === "all" ? invoice.status !== "VOID" : invoice.status === filter))
-    .filter((invoice) => {
-      if (profileFilter === ALL_PROFILES_KEY) return true;
-      if (profileFilter === NO_PROFILE_KEY) return !invoice.invoiceProfile;
-      return invoice.invoiceProfile?.id === profileFilter;
-    });
+    .filter(inProfile);
 
   const chips: { key: Filter; label: string; count: number }[] = [
     { key: "all", label: "All", count: searched.filter((i) => i.status !== "VOID").length },
@@ -303,8 +326,71 @@ export function InvoicesTable({ invoices }: { invoices: InvoiceRow[] }) {
     );
   }
 
+  const viewToggle = (
+    <div className="flex w-fit items-center gap-1 rounded-lg border border-input p-0.5 text-sm">
+      {(
+        [
+          ["list", "All invoices"],
+          ["upcoming", "Upcoming payments"],
+        ] as const
+      ).map(([key, label]) => (
+        <button
+          key={key}
+          type="button"
+          onClick={() => changeView(key)}
+          className={`rounded-md px-3 py-1 transition-colors ${view === key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
+  const profileSelect = profileOptions.length > 0 && (
+    <Select
+      items={{
+        [ALL_PROFILES_KEY]: "All profiles",
+        ...Object.fromEntries(profileOptions.map((p) => [p.id, p.name])),
+      }}
+      value={profileFilter}
+      onValueChange={(v) => changeProfileFilter(v ?? ALL_PROFILES_KEY)}
+    >
+      <SelectTrigger size="sm" className="w-[11rem]">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ALL_PROFILES_KEY}>All profiles</SelectItem>
+        {profileOptions.map((p) => (
+          <SelectItem key={p.id} value={p.id}>
+            {p.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+
+  if (view === "upcoming") {
+    return (
+      <div className="space-y-4">
+        {viewToggle}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by invoice number, client, recipient, or amount..."
+            className="max-w-sm"
+          />
+          {profileSelect}
+        </div>
+        <UpcomingPayments invoices={searched.filter(inProfile)} onOpen={(id) => router.push(`/invoices/${id}`)} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
+      {viewToggle}
       <Input
         type="search"
         value={search}
@@ -331,28 +417,7 @@ export function InvoicesTable({ invoices }: { invoices: InvoiceRow[] }) {
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {profileOptions.length > 0 && (
-            <Select
-              items={{
-                [ALL_PROFILES_KEY]: "All profiles",
-                ...Object.fromEntries(profileOptions.map((p) => [p.id, p.name])),
-              }}
-              value={profileFilter}
-              onValueChange={(v) => changeProfileFilter(v ?? ALL_PROFILES_KEY)}
-            >
-              <SelectTrigger size="sm" className="w-[11rem]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_PROFILES_KEY}>All profiles</SelectItem>
-                {profileOptions.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
+          {profileSelect}
           <div className="flex items-center gap-1 rounded-full border border-input p-0.5 text-xs">
             <button
               type="button"
@@ -429,6 +494,121 @@ export function InvoicesTable({ invoices }: { invoices: InvoiceRow[] }) {
       ) : (
         renderTable(filtered, { showClient: true })
       )}
+    </div>
+  );
+}
+
+// Today's date in the browser, "YYYY-MM-DD" — set after mount so the server
+// render and the first client render agree.
+function useToday(): string | null {
+  const [today, setToday] = useState<string | null>(null);
+  useEffect(() => {
+    const id = setTimeout(() => {
+      const d = new Date();
+      setToday(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+    }, 0);
+    return () => clearTimeout(id);
+  }, []);
+  return today;
+}
+
+/** What's still owed, earliest due first, in sections: overdue, the next 7
+ * days, 8–30 days, later, and no due date — each with its total. */
+function UpcomingPayments({ invoices, onOpen }: { invoices: InvoiceRow[]; onOpen: (id: string) => void }) {
+  const today = useToday();
+  if (!today) return null;
+
+  const open = invoices
+    .map((invoice) => ({ invoice, balance: outstandingBalance(invoice), bucket: dueBucket(invoice.dueDate, today) }))
+    .filter((r) => r.balance > 0)
+    .sort((a, b) => {
+      const da = a.invoice.dueDate?.getTime() ?? Number.MAX_SAFE_INTEGER;
+      const db = b.invoice.dueDate?.getTime() ?? Number.MAX_SAFE_INTEGER;
+      return da - db;
+    });
+  const sections = DUE_BUCKETS.map((bucket) => {
+    const rows = open.filter((r) => r.bucket === bucket);
+    return { bucket, rows, total: rows.reduce((sum, r) => sum + r.balance, 0) };
+  });
+  const sum = (buckets: DueBucket[]) => sections.filter((s) => buckets.includes(s.bucket)).reduce((t, s) => t + s.total, 0);
+  const count = (buckets: DueBucket[]) => sections.filter((s) => buckets.includes(s.bucket)).reduce((t, s) => t + s.rows.length, 0);
+  const cards: { label: string; buckets: DueBucket[]; tone?: string }[] = [
+    { label: "Overdue", buckets: ["overdue"], tone: "text-destructive" },
+    { label: "Due in 7 days", buckets: ["week"] },
+    { label: "Due in 30 days", buckets: ["week", "month"] },
+    { label: "Total outstanding", buckets: [...DUE_BUCKETS] },
+  ];
+
+  if (open.length === 0) return <p className="text-sm text-muted-foreground">Nothing is waiting to be paid.</p>;
+
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {cards.map((card) => (
+          <div key={card.label} className="rounded-lg border px-4 py-3">
+            <div className="text-xs text-muted-foreground">{card.label}</div>
+            <div className={`text-xl font-semibold tabular-nums ${count(card.buckets) > 0 ? card.tone ?? "" : ""}`}>
+              {formatMoney(sum(card.buckets))}
+            </div>
+            <div className="text-xs text-muted-foreground tabular-nums">
+              {count(card.buckets)} {count(card.buckets) === 1 ? "invoice" : "invoices"}
+            </div>
+          </div>
+        ))}
+      </div>
+      {sections
+        .filter((section) => section.rows.length > 0)
+        .map((section) => (
+          <section key={section.bucket} className="space-y-1.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className={`text-sm font-semibold ${section.bucket === "overdue" ? "text-destructive" : ""}`}>
+                {DUE_BUCKET_LABELS[section.bucket]}{" "}
+                <span className="font-normal text-muted-foreground">({section.rows.length})</span>
+              </h2>
+              <span className="text-sm tabular-nums text-muted-foreground">{formatMoney(section.total)}</span>
+            </div>
+            <div className="rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Due</TableHead>
+                    <TableHead>When</TableHead>
+                    <TableHead>Number</TableHead>
+                    <TableHead>Client</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Total</TableHead>
+                    <TableHead className="text-right">To be paid</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {section.rows.map(({ invoice, balance }) => {
+                    const days = invoice.dueDate ? daysUntilDue(invoice.dueDate, today) : null;
+                    return (
+                      <TableRow key={invoice.id} className="cursor-pointer" onClick={() => onOpen(invoice.id)}>
+                        <TableCell className="tabular-nums">{invoice.dueDate ? formatCalendarDate(invoice.dueDate) : "—"}</TableCell>
+                        <TableCell className={days != null && days < 0 ? "text-destructive" : "text-muted-foreground"}>
+                          {days != null ? dueInLabel(days) : "—"}
+                        </TableCell>
+                        <TableCell className="font-medium tabular-nums">{displayInvoiceNumber(invoice)}</TableCell>
+                        <TableCell>
+                          {clientLabel(invoice.client)}
+                          {invoice.careRecipient && (
+                            <div className="text-xs text-muted-foreground">For {invoice.careRecipient.name}</div>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <InvoiceStatusBadge status={days != null && days < 0 ? "OVERDUE" : invoice.status} />
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">{invoice.total != null ? formatMoney(invoice.total) : "—"}</TableCell>
+                        <TableCell className="text-right font-medium tabular-nums">{formatMoney(balance)}</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </section>
+        ))}
     </div>
   );
 }

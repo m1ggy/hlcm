@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { inflateSync } from "node:zlib";
 import { systemPrisma as prisma } from "@/lib/prisma";
 import { runAsTenant, tenantDb } from "@/lib/db";
 import { forgetOrg } from "@/lib/tenant";
 import { handledByName, ownerNamesLabel } from "@/lib/invoice-format";
 import { renderInvoicePdf } from "@/lib/pdf-templates";
 import { generateCareRecipientInvoicePdf } from "@/lib/care-recipient-invoice-pdf";
+import { pdfText } from "./pdf-text";
 
 // "Owner's Name" and "Invoice Handled By" on every invoice PDF we generate,
 // and the invoice page's Handled by picker (setInvoiceHandledBy).
@@ -25,23 +25,6 @@ vi.mock("@/lib/rbac", () => ({
 }));
 
 const { setInvoiceHandledBy } = await import("@/lib/actions/invoices");
-
-/** Every string drawn on the PDF's pages. pdf-lib writes the standard
- * fonts' text as hex strings inside Flate-compressed content streams. */
-function pdfText(bytes: Uint8Array): string {
-  const raw = Buffer.from(bytes).toString("latin1");
-  let out = "";
-  for (const match of raw.matchAll(/stream\r?\n([\s\S]*?)endstream/g)) {
-    let content: string;
-    try {
-      content = inflateSync(Buffer.from(match[1], "latin1")).toString("latin1");
-    } catch {
-      continue;
-    }
-    for (const hex of content.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)) out += Buffer.from(hex[1], "hex").toString("latin1") + "\n";
-  }
-  return out;
-}
 
 beforeAll(async () => {
   await prisma.organization.deleteMany({ where: { id: ORG.id } });

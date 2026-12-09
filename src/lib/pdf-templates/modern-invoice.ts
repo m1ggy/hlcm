@@ -8,7 +8,7 @@
 // number is sent again as it grows.
 import { currentOrganization } from "@/lib/db";
 import { PDFDocument, StandardFonts, rgb, type PDFPage } from "pdf-lib";
-import { PAGE_SIZE, drawFitted, embedPdfFont, fitText, money, wrapText, type InvoicePdfInput } from "@/lib/invoice-pdf";
+import { PAGE_SIZE, drawFitted, embedPdfFont, fitText, isPastDue, money, wrapText, type InvoicePdfInput } from "@/lib/invoice-pdf";
 import { displayInvoiceNumber, handledByName, invoiceContact, lineBalances, ownerNamesLabel } from "@/lib/invoice-format";
 import { DEFAULT_TIMEZONE, toDateInputValue } from "@/lib/time-entries";
 import {
@@ -62,6 +62,17 @@ const PAY_COLS: Col[] = [
   { x: 489, width: RIGHT - 489 },
 ];
 const PAY_LABELS = ["DATE", "METHOD", "PAID BY", "REFERENCE", "APPLIED TO", "AMOUNT"];
+
+// To be paid: Invoice / Issued / Due / Total / Balance — the client's open invoices.
+const TBP_COLS: Col[] = [
+  { x: LEFT, width: 150 },
+  { x: LEFT + 150, width: 78 },
+  { x: LEFT + 228, width: 300 + 94 - LEFT - 228 },
+  { x: 394, width: 95 },
+  { x: 489, width: RIGHT - 489 },
+];
+const TBP_LABELS = ["INVOICE", "ISSUED", "DUE", "TOTAL", "BALANCE"];
+const OVERDUE_RED = rgb(0.7, 0.15, 0.12);
 
 const BALANCE_ROW_HEIGHT = 34;
 const HEADER_HEIGHT = 28;
@@ -176,6 +187,10 @@ export async function generateModernInvoicePdf(invoice: InvoicePdfInput): Promis
   const paymentsHeight = payments.length
     ? SECTION_LABEL_HEIGHT + HEADER_HEIGHT + payments.length * PAY_ROW_HEIGHT + TOTAL_ROW_HEIGHT + 14
     : 0;
+  const toBePaid = invoice.toBePaid ?? [];
+  const toBePaidHeight = toBePaid.length
+    ? SECTION_LABEL_HEIGHT + HEADER_HEIGHT + toBePaid.length * PAY_ROW_HEIGHT + TOTAL_ROW_HEIGHT + 14
+    : 0;
 
   // Under the table: the totals row with the balance box and due date
   // (kept together), the payments received, then the PAYMENT box and closing.
@@ -187,7 +202,7 @@ export async function generateModernInvoicePdf(invoice: InvoicePdfInput): Promis
   const tableHeight = () => rows.reduce((sum, r) => sum + r.height, HEADER_HEIGHT);
   while (
     rows.length > invoice.lineItems.length &&
-    billToBottom + tableHeight() + totalsHeight + paymentsHeight + closingBlockHeight > BOTTOM_LIMIT
+    billToBottom + tableHeight() + totalsHeight + paymentsHeight + toBePaidHeight + closingBlockHeight > BOTTOM_LIMIT
   ) {
     rows.pop();
   }
@@ -239,8 +254,10 @@ export async function generateModernInvoicePdf(invoice: InvoicePdfInput): Promis
     }
     text(page, "PAYMENTS RECEIVED", LEFT + 3, y + SECTION_LABEL_HEIGHT - 4, { size: 7, font: fonts.bold, color: STEEL });
     y = drawTableHeader(page, fonts, y + SECTION_LABEL_HEIGHT, PAY_COLS, PAY_LABELS);
-    for (const p of payments) {
-      if (y + PAY_ROW_HEIGHT > BOTTOM_LIMIT) {
+    for (const [n, p] of payments.entries()) {
+      // The last row keeps its total row with it.
+      const need = PAY_ROW_HEIGHT + (n === payments.length - 1 ? TOTAL_ROW_HEIGHT : 0);
+      if (y + need > BOTTOM_LIMIT) {
         page = pdfDoc.addPage(PAGE_SIZE);
         y = drawTableHeader(page, fonts, 44, PAY_COLS, PAY_LABELS);
       }
@@ -261,6 +278,53 @@ export async function generateModernInvoicePdf(invoice: InvoicePdfInput): Promis
       size: 9.5,
       font: fonts.bold,
       maxWidth: PAY_COLS[5].width - 8,
+      color: NAVY,
+    });
+    y += TOTAL_ROW_HEIGHT + 14;
+  }
+
+  // To be paid — every open invoice on the client's account, so they see
+  // the whole balance and not just this invoice's.
+  if (toBePaid.length) {
+    if (y + SECTION_LABEL_HEIGHT + HEADER_HEIGHT + PAY_ROW_HEIGHT > BOTTOM_LIMIT) {
+      page = pdfDoc.addPage(PAGE_SIZE);
+      y = 44 - SECTION_LABEL_HEIGHT + 16;
+    }
+    text(page, "TO BE PAID - ALL OPEN INVOICES ON YOUR ACCOUNT", LEFT + 3, y + SECTION_LABEL_HEIGHT - 4, { size: 7, font: fonts.bold, color: STEEL });
+    y = drawTableHeader(page, fonts, y + SECTION_LABEL_HEIGHT, TBP_COLS, TBP_LABELS);
+    for (const [n, row] of toBePaid.entries()) {
+      // The last row keeps the total with it.
+      const need = PAY_ROW_HEIGHT + (n === toBePaid.length - 1 ? TOTAL_ROW_HEIGHT : 0);
+      if (y + need > BOTTOM_LIMIT) {
+        page = pdfDoc.addPage(PAGE_SIZE);
+        y = drawTableHeader(page, fonts, 44, TBP_COLS, TBP_LABELS);
+      }
+      const late = isPastDue(row);
+      drawToBePaidRow(page, fonts, y, {
+        cells: [
+          row.current ? `${row.number} (this invoice)` : row.number,
+          shortDate(row.issueDate),
+          row.dueDate ? `${shortDate(row.dueDate)}${late ? "  OVERDUE" : ""}` : "Upon receipt",
+          money(row.total),
+          money(row.balance),
+        ],
+        bold: row.current,
+        late,
+      });
+      y += PAY_ROW_HEIGHT;
+    }
+    if (y + TOTAL_ROW_HEIGHT > BOTTOM_LIMIT) {
+      page = pdfDoc.addPage(PAGE_SIZE);
+      y = 44;
+    }
+    box(page, { x: LEFT, top: y, width: RIGHT - LEFT, height: TOTAL_ROW_HEIGHT, fill: LIGHT_BLUE, border: GRID });
+    textRight(page, "Total to be paid", TBP_COLS[4].x - 6, y + 16, { size: 8.5, font: fonts.bold, color: NAVY });
+    drawFitted(page, money(toBePaid.reduce((sum, r) => sum + r.balance, 0)), {
+      right: RIGHT - 4,
+      y: yFromTop(y + 16),
+      size: 9.5,
+      font: fonts.bold,
+      maxWidth: TBP_COLS[4].width - 8,
       color: NAVY,
     });
     y += TOTAL_ROW_HEIGHT + 14;
@@ -334,6 +398,21 @@ function drawPaymentRow(page: PDFPage, fonts: Fonts, top: number, values: string
     } else {
       const fitted = fitText(values[i], fonts.font, 8.5, col.width - 10, 6.5);
       text(page, fitted.text, col.x + 5, baseline, { size: fitted.size, font: fonts.font });
+    }
+  });
+}
+
+function drawToBePaidRow(page: PDFPage, fonts: Fonts, top: number, row: { cells: string[]; bold: boolean; late: boolean }) {
+  const baseline = top + PAY_ROW_HEIGHT / 2 + 3;
+  const font = row.bold ? fonts.bold : fonts.font;
+  TBP_COLS.forEach((col, i) => {
+    box(page, { x: col.x, top, width: col.width, height: PAY_ROW_HEIGHT, fill: i === 4 ? LIGHT_BLUE : CREAM, border: GRID });
+    const color = i === 2 && row.late ? OVERDUE_RED : undefined;
+    if (i >= 3) {
+      drawFitted(page, row.cells[i], { right: col.x + col.width - 4, y: yFromTop(baseline), size: 8.5, font, maxWidth: col.width - 8, color });
+    } else {
+      const fitted = fitText(row.cells[i], font, 8.5, col.width - 10, 6.5);
+      text(page, fitted.text, col.x + 5, baseline, { size: fitted.size, font, color });
     }
   });
 }
