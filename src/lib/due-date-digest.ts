@@ -1,4 +1,7 @@
-import { db } from "@/lib/db";
+import { currentOrganization, db } from "@/lib/db";
+import { DEFAULT_TIMEZONE } from "@/lib/time-entries";
+import { dayIn } from "@/lib/service-checklists";
+import { checklistItemsDueByPerson, stuckLinesByPerson, type DigestChecklistItem } from "@/lib/checklist-digest";
 import { sendEmail, renderEmailLayout, getEmailBranding } from "@/lib/email";
 import { TASK_CLOSED_STATUSES } from "@/lib/task-status";
 import { computeLicenseAlerts, computeEnvelopeAlerts } from "@/lib/aging-alerts";
@@ -109,6 +112,16 @@ export async function sendDueDateDigests() {
     }),
   ]);
 
+  // Client workspaces' checklists and stuck end-of-day lines
+  // (docs/service-checklists-plan.md, Phase 3) — only for a managing company.
+  const org = await currentOrganization();
+  const today = dayIn(now, org.timezone || DEFAULT_TIMEZONE);
+  const [checklistItems, stuck] =
+    org.kind === "FULL"
+      ? await Promise.all([checklistItemsDueByPerson(org.id, today, DUE_SOON_WINDOW_DAYS), stuckLinesByPerson(today)])
+      : [new Map<string, DigestChecklistItem[]>(), { day: null, people: [] }];
+  const stuckSectionHtml = buildStuckSectionHtml(stuck);
+
   const byAssignee = new Map<string, { user: { email: string | null; emailNotificationsEnabled: boolean }; tasks: DigestTask[] }>();
   for (const task of tasks) {
     const { assignees, ...digestTask } = task;
@@ -118,6 +131,12 @@ export async function sendDueDateDigests() {
       else byAssignee.set(user.id, { user, tasks: [digestTask] });
     }
   }
+  // People with only checklist items due still get the digest.
+  const missing = [...checklistItems.keys()].filter((id) => !byAssignee.has(id));
+  if (missing.length) {
+    const users = await db.user.findMany({ where: { id: { in: missing }, active: true }, select: { id: true, email: true, emailNotificationsEnabled: true } });
+    for (const u of users) byAssignee.set(u.id, { user: u, tasks: [] });
+  }
 
   const managerIdsWithTaskDigest = new Set<string>();
 
@@ -126,7 +145,9 @@ export async function sendDueDateDigests() {
 
     const overdue = userTasks.filter((t) => t.dueDate && t.dueDate.getTime() < now.getTime());
     const dueSoon = userTasks.filter((t) => !overdue.includes(t));
-    const total = overdue.length + dueSoon.length;
+    const checklist = checklistItems.get(userId) ?? [];
+    const total = overdue.length + dueSoon.length + checklist.length;
+    if (total === 0) continue;
     // Appended into this same email rather than a second one, for
     // whichever assignees also happen to be an ADMIN/MANAGER.
     const isManager = managers.some((m) => m.id === userId);
@@ -139,7 +160,8 @@ export async function sendDueDateDigests() {
       dueSoon.length
         ? `<p style="margin:0 0 4px;font-weight:600;color:#1f2937">Due in the next ${DUE_SOON_WINDOW_DAYS} days (${dueSoon.length})</p><ul style="margin:0;padding-left:18px">${dueSoon.map(formatTask).join("")}</ul>`
         : "",
-      isManager ? licenseSectionHtml + envelopeSectionHtml : "",
+      buildChecklistSectionHtml(checklist),
+      isManager ? licenseSectionHtml + envelopeSectionHtml + stuckSectionHtml : "",
     ].join("");
 
     try {
@@ -163,22 +185,24 @@ export async function sendDueDateDigests() {
 
   // Every other active ADMIN/MANAGER (no tasks due, so no digest email
   // above to append to) still gets a dedicated email when there's
-  // something expiring soon — the license/envelope sections aren't lost
-  // just because they have no open tasks.
-  const expirySectionHtml = licenseSectionHtml + envelopeSectionHtml;
-  if (expirySectionHtml) {
+  // something expiring soon or stuck — those sections aren't lost just
+  // because they have no open tasks.
+  const managerSectionHtml = licenseSectionHtml + envelopeSectionHtml + stuckSectionHtml;
+  // Only stuck lines (nothing expiring): titled and linked for that.
+  const stuckOnly = Boolean(stuckSectionHtml) && !(licenseSectionHtml + envelopeSectionHtml);
+  if (managerSectionHtml) {
     for (const manager of managers) {
       if (managerIdsWithTaskDigest.has(manager.id)) continue;
       try {
         await sendEmail({
           to: manager.email,
-          subject: "Licenses/envelopes expiring soon",
+          subject: stuckOnly ? "Stuck items on end-of-day reports" : "Licenses/envelopes expiring soon",
           html: renderEmailLayout({
-            heading: "Expiry digest",
-            bodyHtml: expirySectionHtml,
-            ctaLabel: "View clients",
-            ctaUrl: `${appUrl}/clients`,
-            preheader: "Licenses or DocuSign envelopes expiring soon",
+            heading: stuckOnly ? "Manager digest" : "Expiry digest",
+            bodyHtml: managerSectionHtml,
+            ctaLabel: stuckOnly ? "Open team progress" : "View clients",
+            ctaUrl: stuckOnly ? `${appUrl}/eod/team` : `${appUrl}/clients`,
+            preheader: "Licenses, DocuSign envelopes or end-of-day items that need a look",
             appUrl,
             brand,
           }),
@@ -188,4 +212,31 @@ export async function sendDueDateDigests() {
       }
     }
   }
+}
+
+const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const shortDay = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** "Client checklists": the person's checklist items in client workspaces, overdue first. */
+export function buildChecklistSectionHtml(items: DigestChecklistItem[]) {
+  if (items.length === 0) return "";
+  const rows = [...items]
+    .sort((a, b) => Number(b.overdue) - Number(a.overdue) || a.due.localeCompare(b.due))
+    .map(
+      (i) =>
+        `<li style="margin:4px 0"><strong>${esc(i.workspace)}</strong> · ${esc(i.checklist)} — ${esc(i.title)} <span style="color:${i.overdue ? "#b91c1c" : "#6b7280"}">(${i.overdue ? "overdue, was due" : "due"} ${shortDay(i.due)})</span></li>`
+    )
+    .join("");
+  const overdue = items.filter((i) => i.overdue).length;
+  return `<p style="margin:16px 0 4px;font-weight:600;color:${overdue ? "#b91c1c" : "#1f2937"}">Client checklists (${items.length}${overdue ? `, ${overdue} overdue` : ""})</p><ul style="margin:0;padding-left:18px">${rows}</ul>`;
+}
+
+/** Managers: end-of-day lines repeated 3+ reports in a row with no status change. */
+export function buildStuckSectionHtml(stuck: { day: string | null; people: { name: string; lines: { title: string; reports: number }[] }[] }) {
+  if (!stuck.day || stuck.people.length === 0) return "";
+  const rows = stuck.people
+    .map((p) => `<li style="margin:4px 0"><strong>${esc(p.name)}</strong> — ${p.lines.map((l) => `${esc(l.title)} <span style="color:#92400e">(${l.reports} reports)</span>`).join("; ")}</li>`)
+    .join("");
+  const n = stuck.people.reduce((sum, p) => sum + p.lines.length, 0);
+  return `<p style="margin:16px 0 4px;font-weight:600;color:#92400e">Stuck on end-of-day reports (${n})</p><p style="margin:0 0 4px;color:#6b7280;font-size:13px">On ${shortDay(stuck.day)}'s reports, repeated report after report with no status change.</p><ul style="margin:0;padding-left:18px">${rows}</ul>`;
 }

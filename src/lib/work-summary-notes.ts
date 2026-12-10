@@ -220,6 +220,45 @@ function weekNoteHtml(body: string) {
   return `<ul style="margin:0 0 16px;padding-left:20px">${bullets.map((b) => `<li style="margin:0 0 4px">${escapeHtml(b)}</li>`).join("")}</ul>`;
 }
 
+/**
+ * The Monday email's service checklists (docs/service-checklists-plan.md,
+ * Phase 2b): each checklist the client can see, how far along it is, and
+ * the items finished that week with who finished them.
+ */
+export async function checklistWeekHtml(monday: string, sunday: string, timeZone: string) {
+  const projects = await db.workProject.findMany({
+    where: { checklistName: { not: null }, clientVisible: true, status: { not: "ARCHIVED" } },
+    orderBy: { createdAt: "asc" },
+    select: {
+      name: true,
+      tasks: {
+        where: { parentId: null, clientVisible: true },
+        select: { title: true, status: true, completedAt: true, completedBy: { select: { name: true } } },
+      },
+    },
+  });
+  const inWeek = (d: Date | null) => {
+    if (!d) return false;
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+    return day >= monday && day <= sunday;
+  };
+  const blocks = projects
+    .map((p) => {
+      const counted = p.tasks.filter((t) => t.status !== "CANCELLED");
+      const done = counted.filter((t) => t.status === "DONE");
+      const finished = done.filter((t) => inWeek(t.completedAt));
+      if (counted.length === 0) return "";
+      const pct = Math.round((done.length / counted.length) * 100);
+      const list = finished.length
+        ? `<ul style="margin:4px 0 0;padding-left:20px">${finished.map((t) => `<li style="margin:0 0 2px">${escapeHtml(t.title)}${t.completedBy?.name ? ` <span style="color:#4a5668">— ${escapeHtml(t.completedBy.name)}</span>` : ""}</li>`).join("")}</ul>`
+        : `<p style="margin:4px 0 0;color:#4a5668">Nothing finished this week.</p>`;
+      return `<div style="margin:0 0 12px"><p style="margin:0;font-weight:600">${escapeHtml(p.name)} <span style="font-weight:400;color:#4a5668">· ${pct}% done (${done.length} of ${counted.length})</span></p>${list}</div>`;
+    })
+    .filter(Boolean);
+  if (blocks.length === 0) return "";
+  return `<p style="margin:20px 0 8px;font-weight:600;font-size:15px">Your checklists</p>${blocks.join("")}`;
+}
+
 async function sendWeeklyEmail(org: { name: string; kind: "FULL" | "TASKS"; workShowHoursToClient: boolean }, monday: string, timeZone: string) {
   const marker = await db.workSummaryNote.findFirst({ where: { period: "WEEK", date: asDate(monday) } });
   if (marker?.emailedAt) return;
@@ -257,7 +296,8 @@ async function sendWeeklyEmail(org: { name: string; kind: "FULL" | "TASKS"; work
     `<p style="margin:0 0 12px;font-weight:600">Week of ${dayLabel(monday)} to ${dayLabel(week.to)}</p>` +
     `<p style="margin:0 0 12px;color:#4a5668">${escapeHtml(stats)}</p>` +
     (week.note ? weekNoteHtml(week.note.body) : "") +
-    `<table role="presentation" cellpadding="0" cellspacing="0" style="font-size:14px;line-height:1.5">${dayRows}</table>`;
+    `<table role="presentation" cellpadding="0" cellspacing="0" style="font-size:14px;line-height:1.5">${dayRows}</table>` +
+    (await checklistWeekHtml(monday, week.to, timeZone));
 
   await sendEmail({
     to: recipients.map((r) => r.email),

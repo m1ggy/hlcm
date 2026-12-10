@@ -56,6 +56,7 @@ export const NOTIFICATION_HEADINGS: Record<$Enums.NotificationType, string> = {
   FORM_SUBMITTED: "New form submission",
   WORK_TASK_URGENT: "Task marked urgent",
   WORK_TASK_NUDGED: "A nudge on your task",
+  WORK_TASK_COMPLETED: "Checklist item completed",
 };
 
 export function escapeHtml(value: string) {

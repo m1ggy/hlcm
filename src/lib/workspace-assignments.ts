@@ -74,6 +74,8 @@ export type ManagedWorkspace = {
   /** "admin": every action; "accountManager": staff only. */
   level: "admin" | "accountManager";
   assignedCount: number;
+  /** The managing company's Client record for this workspace, if linked. */
+  linkedClientId: string | null;
 };
 
 /** The workspaces `actor` may assign people to: all of their org's for admins, else the ones they're account manager of. */
@@ -91,6 +93,7 @@ export async function listManagedWorkspaces(actor: AssignmentActor): Promise<Man
       name: true,
       kind: true,
       status: true,
+      linkedClientId: true,
       _count: { select: { assignmentsIn: { where: { active: true } } } },
     },
   });
@@ -517,4 +520,171 @@ export async function homeTextSettings(homeUserIds: string[]) {
     where: { id: { in: homeUserIds }, active: true },
     select: { id: true, phone: true, smsUrgentAlerts: true, smsUnreadAlerts: true, smsOptedOutAt: true },
   });
+}
+
+// ---- Service checklists (docs/service-checklists-plan.md) -------------------
+
+const CHECKLIST_MANAGER_ROLES = ["OWNER", "ADMIN", "DEVELOPER", "MANAGER"];
+
+export type ChecklistWorkspace = {
+  org: { id: string; slug: string; name: string; kind: "FULL" | "TASKS" };
+  /** The actor's linked account there, when they're assigned to it. */
+  myLinkedUserId: string | null;
+};
+
+/**
+ * Who may add checklists to a client workspace and follow them from the
+ * managing company: its OWNER / ADMIN / MANAGER (and DEVELOPER), and that
+ * workspace's account managers.
+ */
+export async function checklistAccess(actor: AssignmentActor, orgId: string): Promise<ChecklistWorkspace> {
+  const org = await prisma.organization.findUnique({
+    where: { id: orgId },
+    select: { id: true, slug: true, name: true, kind: true, status: true, managedByOrgId: true },
+  });
+  if (!org || org.managedByOrgId !== actor.orgId) throw new UserFacingError("That workspace isn't managed by yours");
+  const mine = await prisma.workspaceAssignment.findFirst({
+    where: { homeUserId: actor.userId, orgId, active: true, user: { active: true } },
+    select: { userId: true, canAssign: true },
+  });
+  if (!CHECKLIST_MANAGER_ROLES.includes(actor.role) && !mine?.canAssign) {
+    throw new UserFacingError("Only managers and that workspace's account managers can manage its checklists");
+  }
+  return { org: { id: org.id, slug: org.slug, name: org.name, kind: org.kind }, myLinkedUserId: mine?.userId ?? null };
+}
+
+/** The same, by the workspace's address (pages under /client-workspaces/<slug>). */
+export async function checklistAccessBySlug(actor: AssignmentActor, slug: string): Promise<ChecklistWorkspace> {
+  const org = await prisma.organization.findUnique({ where: { slug }, select: { id: true } });
+  if (!org) throw new UserFacingError("That workspace isn't managed by yours");
+  return checklistAccess(actor, org.id);
+}
+
+/** The managing company's people working in `orgId` now: home and linked account. */
+export async function workspaceTeam(orgId: string) {
+  const rows = await prisma.workspaceAssignment.findMany({
+    where: { orgId, active: true, user: { active: true }, homeUser: { active: true } },
+    orderBy: { homeUser: { name: "asc" } },
+    select: { homeUserId: true, userId: true, role: true, homeUser: { select: { name: true } } },
+  });
+  return rows.map((r) => ({ homeUserId: r.homeUserId, linkedUserId: r.userId, role: r.role, name: r.homeUser.name }));
+}
+
+/**
+ * Who in the managing company hears that a checklist item in `orgId` was
+ * finished: its active OWNER / ADMIN / MANAGER accounts and the workspace's
+ * account managers, as their home accounts. Null when nobody manages it.
+ */
+export async function checklistCompletionAudience(orgId: string) {
+  const org = await prisma.organization.findUnique({
+    where: { id: orgId },
+    select: { slug: true, name: true, managedBy: { select: { id: true, slug: true, status: true } } },
+  });
+  const home = org?.managedBy;
+  if (!org || !home || home.status !== "ACTIVE") return null;
+  const [managers, accountManagers] = await Promise.all([
+    prisma.user.findMany({
+      where: { organizationId: home.id, active: true, isSupport: false, assignedFromUserId: null, role: { in: ["OWNER", "ADMIN", "MANAGER"] } },
+      select: { id: true },
+    }),
+    prisma.workspaceAssignment.findMany({
+      where: { orgId, homeOrgId: home.id, active: true, canAssign: true, homeUser: { active: true } },
+      select: { homeUserId: true },
+    }),
+  ]);
+  return {
+    workspace: { slug: org.slug, name: org.name },
+    home: { id: home.id, slug: home.slug },
+    homeUserIds: [...new Set([...managers.map((m) => m.id), ...accountManagers.map((a) => a.homeUserId)])],
+  };
+}
+
+/** A linked account's home account id (null for anyone else). */
+export async function homeUserIdOfLinked(userId: string): Promise<string | null> {
+  const row = await prisma.workspaceAssignment.findUnique({ where: { userId }, select: { homeUserId: true } });
+  return row?.homeUserId ?? null;
+}
+
+
+/**
+ * Every client workspace the managing company's people have worked in
+ * (current and ended assignments, so past activity still counts), with each
+ * person's linked account there — for the team updates dashboard
+ * (docs/service-checklists-plan.md, Phase 2a).
+ */
+export async function homeOrgAssignments(homeOrgId: string) {
+  const rows = await prisma.workspaceAssignment.findMany({
+    where: { homeOrgId, org: { status: "ACTIVE" } },
+    select: { homeUserId: true, userId: true, active: true, org: { select: { id: true, slug: true, name: true } } },
+  });
+  return rows.map((r) => ({ homeUserId: r.homeUserId, linkedUserId: r.userId, active: r.active, org: r.org }));
+}
+
+// ---- Client progress (docs/service-checklists-plan.md, Phase 2b) ----------
+
+/**
+ * The client workspaces whose checklists `actor` may follow: every active
+ * one their company manages for managers and up, else the ones they're
+ * account manager of. With their own linked account there, if assigned.
+ */
+export async function checklistWorkspaces(actor: AssignmentActor) {
+  const manager = CHECKLIST_MANAGER_ROLES.includes(actor.role);
+  const orgs = await prisma.organization.findMany({
+    where: {
+      managedByOrgId: actor.orgId,
+      status: "ACTIVE",
+      ...(manager ? {} : { assignmentsIn: { some: { homeUserId: actor.userId, active: true, canAssign: true } } }),
+    },
+    orderBy: { name: "asc" },
+    select: {
+      id: true,
+      slug: true,
+      name: true,
+      kind: true,
+      linkedClientId: true,
+      assignmentsIn: { where: { homeUserId: actor.userId, active: true }, select: { userId: true } },
+    },
+  });
+  return orgs.map(({ assignmentsIn, ...o }) => ({ ...o, myLinkedUserId: assignmentsIn[0]?.userId ?? null }));
+}
+
+/** The client workspaces linked to the managing company's Client `clientId`, with the viewer's linked account there. */
+export async function workspacesForClient(actor: AssignmentActor, clientId: string) {
+  const orgs = await prisma.organization.findMany({
+    where: { managedByOrgId: actor.orgId, linkedClientId: clientId, status: "ACTIVE" },
+    orderBy: { name: "asc" },
+    select: {
+      id: true,
+      slug: true,
+      name: true,
+      kind: true,
+      assignmentsIn: { where: { homeUserId: actor.userId, active: true }, select: { userId: true, canAssign: true } },
+    },
+  });
+  const manager = CHECKLIST_MANAGER_ROLES.includes(actor.role);
+  return orgs.map(({ assignmentsIn, ...o }) => ({
+    ...o,
+    myLinkedUserId: assignmentsIn[0]?.userId ?? null,
+    /** May open the read-only checklist pages under /client-workspaces. */
+    canFollow: manager || Boolean(assignmentsIn[0]?.canAssign),
+  }));
+}
+
+/**
+ * Link a client workspace to the managing company's Client record (or
+ * unlink, with null). Workspace admins only; the client must be theirs.
+ */
+export async function setWorkspaceClient(actor: AssignmentActor, orgId: string, clientId: string | null) {
+  if (!isWorkspaceAdmin(actor.role)) throw new UserFacingError("Only admins can link a workspace to a client");
+  const org = await prisma.organization.findUnique({ where: { id: orgId }, select: { id: true, managedByOrgId: true, linkedClientId: true } });
+  if (!org || org.managedByOrgId !== actor.orgId) throw new UserFacingError("That workspace isn't managed by yours");
+  if (clientId) {
+    const client = await prisma.client.findFirst({ where: { id: clientId, organizationId: actor.orgId }, select: { id: true } });
+    if (!client) throw new UserFacingError("That client wasn't found");
+  }
+  await prisma.organization.update({ where: { id: orgId }, data: { linkedClientId: clientId } });
+  const home = await prisma.organization.findUniqueOrThrow({ where: { id: actor.orgId }, select: { id: true, slug: true } });
+  await runAsTenant(home, () =>
+    recordAudit({ entityType: "Organization", entityId: orgId, action: "update", field: "linkedClientId", oldValue: org.linkedClientId, newValue: clientId, actorId: actor.userId })
+  );
 }

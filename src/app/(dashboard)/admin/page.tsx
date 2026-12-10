@@ -11,6 +11,7 @@ const ADMIN_LINKS = [
   { href: "/admin/case-types", label: "Case Types", description: "New, Renewal, Post-License, Change of Ownership" },
   { href: "/admin/lists", label: "Lists", description: "Agencies, MCOs/payers and \"ball is with\" choices" },
   { href: "/admin/integrations", label: "Integrations", description: "Connect Stripe, DocuSign, Calendly, Wise, Twilio and Teams (owners only)" },
+  { href: "/admin/service-checklists", label: "Service Checklists", description: "The tasks for each service, added to a client's workspace as a checklist they can follow" },
   { href: "/admin/checklist-templates", label: "Checklist Templates", description: "Checklist items cloned onto new Applications" },
   { href: "/admin/document-templates", label: "Document Templates", description: "Merge-tag handbooks and policies generated per client" },
   { href: "/admin/invoice-profiles", label: "Invoice Profiles", description: "Billing identities (logo, CC recipients, footer text) for manual invoices" },

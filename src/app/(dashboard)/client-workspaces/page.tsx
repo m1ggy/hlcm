@@ -10,6 +10,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { PageInfoButton } from "@/components/shared/page-info-button";
 import { AssignStaffDialog } from "@/components/workspaces/assign-staff-dialog";
 import { RemoveAssignmentButton } from "@/components/workspaces/remove-assignment-button";
+import { AddChecklistDialog } from "@/components/workspaces/add-checklist-dialog";
+import { listWorkspaceChecklists } from "@/lib/service-checklists";
+import { UserFacingError } from "@/lib/user-facing-error";
+import { db } from "@/lib/db";
+import { Button } from "@/components/ui/button";
+import { LinkClientSelect } from "@/components/workspaces/link-client-select";
 
 const formatDate = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 const formatDay = (day: string) =>
@@ -29,11 +35,18 @@ export default async function ClientWorkspacesPage({ searchParams }: { searchPar
 
   const { w } = await searchParams;
   const selected = workspaces.find((x) => x.slug === w) ?? workspaces[0];
-  const [assignments, staff, clientPeople, evening] = await Promise.all([
+  const [assignments, staff, clientPeople, evening, checklists, ourClients] = await Promise.all([
     listAssignments(actor, selected.id),
     listAssignableStaff(actor),
     selected.kind === "TASKS" ? listClientPeople(actor, selected.id) : null,
     selected.kind === "TASKS" ? listEveningTexts(actor, selected.id) : null,
+    // Service checklists (docs/service-checklists-plan.md): managers and account managers.
+    listWorkspaceChecklists(actor, selected.id).catch((e) => {
+      if (e instanceof UserFacingError) return null;
+      throw e;
+    }),
+    // Linking the workspace to our own Client record (Phase 2b): admins.
+    selected.level === "admin" ? db.client.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : null,
   ]);
   const active = assignments.filter((a) => a.active);
   const ended = assignments.filter((a) => !a.active);
@@ -53,6 +66,11 @@ export default async function ClientWorkspacesPage({ searchParams }: { searchPar
           </p>
           <p>Account managers can add and remove staff for the workspaces they manage. Only admins add managers.</p>
         </PageInfoButton>
+        {checklists && (
+          <Button variant="outline" size="sm" className="ml-auto" nativeButton={false} render={<Link href="/client-workspaces/progress" />}>
+            Client progress
+          </Button>
+        )}
       </div>
       {!switchingAvailable() && (
         <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
@@ -82,6 +100,17 @@ export default async function ClientWorkspacesPage({ searchParams }: { searchPar
               <p className="text-sm text-muted-foreground">
                 {selected.kind === "TASKS" ? "Tasks workspace" : "Full workspace"} · {active.length} assigned
               </p>
+              {ourClients && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-muted-foreground">Our client:</span>
+                  <LinkClientSelect key={selected.id} orgId={selected.id} value={selected.linkedClientId} clients={ourClients} />
+                  {selected.linkedClientId && (
+                    <Link href={`/clients/${selected.linkedClientId}`} className="text-primary hover:underline">
+                      Open client
+                    </Link>
+                  )}
+                </div>
+              )}
             </div>
             <AssignStaffDialog
               orgId={selected.id}
@@ -138,6 +167,63 @@ export default async function ClientWorkspacesPage({ searchParams }: { searchPar
             )}
           </CardContent>
         </Card>
+        {checklists && (
+          <Card className="min-w-0 md:col-start-2">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle>Service checklists</CardTitle>
+                <p className="text-sm text-muted-foreground">The checklists in {selected.name}&apos;s workspace and how far along each is. The client sees them too.</p>
+              </div>
+              <AddChecklistDialog orgId={selected.id} workspaceName={selected.name} />
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              {checklists.checklists.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No checklists yet. Add one to show the client their progress.</p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Checklist</TableHead>
+                      <TableHead>Progress</TableHead>
+                      <TableHead>Overdue</TableHead>
+                      <TableHead>Last completed</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {checklists.checklists.map((c) => (
+                      <TableRow key={c.id}>
+                        <TableCell className="font-medium">
+                          <Link className="hover:underline" href={`/client-workspaces/${selected.slug}/checklists/${c.id}`}>
+                            {c.name}
+                          </Link>
+                          {c.status !== "ACTIVE" && (
+                            <Badge variant="outline" className="ml-2">
+                              {c.status === "DONE" ? "Done" : "On hold"}
+                            </Badge>
+                          )}
+                        </TableCell>
+                        <TableCell className="tabular-nums">
+                          <span className="flex items-center gap-2">
+                            <span className="h-1.5 w-20 overflow-hidden rounded-full bg-muted" aria-hidden>
+                              <span className="block h-full rounded-full bg-teal-600" style={{ width: `${c.pct}%` }} />
+                            </span>
+                            {c.done} of {c.total}
+                          </span>
+                        </TableCell>
+                        <TableCell className={c.overdue ? "font-semibold text-destructive tabular-nums" : "text-muted-foreground tabular-nums"}>
+                          {c.overdue ? `${c.overdue} overdue` : "None"}
+                        </TableCell>
+                        <TableCell className="text-sm">
+                          {c.lastCompleted ? `${formatDay(c.lastCompleted.day)}${c.lastCompleted.by ? ` · ${c.lastCompleted.by}` : ""}` : <span className="text-muted-foreground">Nothing yet</span>}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+        )}
         {clientPeople && (
           <Card className="min-w-0 md:col-start-2">
             <CardHeader>

@@ -1,0 +1,504 @@
+import { z } from "zod";
+import { db, runAsTenant, tenantDb } from "@/lib/db";
+import { getOrgBySlug } from "@/lib/tenant";
+import { DEFAULT_TIMEZONE } from "@/lib/time-entries";
+import { recordAudit } from "@/lib/audit";
+import { UserFacingError } from "@/lib/user-facing-error";
+import { NO_MOVEMENT_WORKING_DAYS, addDays, checklistProgress, parseOutline, workingDaysBetween, type ChecklistRow, type OutlineItem } from "@/lib/checklist-outline";
+import { STARTER_CHECKLISTS } from "@/lib/checklist-starters";
+import { isOverdue, type WorkTaskStatus } from "@/lib/work";
+import {
+  checklistAccess,
+  checklistAccessBySlug,
+  checklistCompletionAudience,
+  checklistWorkspaces,
+  workspacesForClient,
+  homeUserIdOfLinked,
+  workspaceTeam,
+  type AssignmentActor,
+} from "@/lib/workspace-assignments";
+import type { WorkNotification } from "@/lib/work-service";
+
+// Service checklists (docs/service-checklists-plan.md, Phase 1).
+//
+// - Templates live in the managing company's workspace (CTK): a name and an
+//   ordered list of items, each with an optional section and due offset.
+// - "Add checklist" turns one into a client-visible project in a client's
+//   workspace, one task per item, created as the adder's linked account there.
+// - Finishing one of those tasks tells the managing company's managers who
+//   did it, in their own workspace, and the client's owner in theirs.
+//
+// No session or Next.js imports: server actions in
+// src/lib/actions/service-checklists.ts pass the actor, and tests call these
+// directly.
+
+const MANAGERS = ["OWNER", "ADMIN", "DEVELOPER", "MANAGER"];
+
+export type TemplateActor = { userId: string; role: string };
+
+function requireTemplateManager(actor: TemplateActor) {
+  if (!MANAGERS.includes(actor.role)) throw new UserFacingError("Only managers can change service checklists");
+}
+
+function parse<T extends z.ZodTypeAny>(schema: T, input: unknown): z.output<T> {
+  const result = schema.safeParse(input);
+  if (!result.success) throw new UserFacingError(result.error.issues[0]?.message ?? "Check the form and try again");
+  return result.data;
+}
+
+function outlineItems(outline: string): OutlineItem[] {
+  const { items, errors } = parseOutline(outline);
+  if (errors.length) throw new UserFacingError(errors[0]);
+  if (items.length === 0) throw new UserFacingError("Add at least one item");
+  return items;
+}
+
+// ---- Templates (the managing company's workspace) -------------------------
+
+export async function listChecklistTemplates(opts: { includeInactive?: boolean } = {}) {
+  const rows = await db.workChecklistTemplate.findMany({
+    where: opts.includeInactive ? {} : { active: true },
+    orderBy: [{ active: "desc" }, { name: "asc" }],
+    select: { id: true, name: true, description: true, active: true, updatedAt: true, items: { orderBy: { sortOrder: "asc" }, select: { id: true, section: true, title: true, dueOffsetDays: true } } },
+  });
+  return rows;
+}
+
+export async function getChecklistTemplate(id: string) {
+  return db.workChecklistTemplate.findUnique({
+    where: { id },
+    include: { items: { orderBy: { sortOrder: "asc" } } },
+  });
+}
+
+const templateSchema = z.object({
+  name: z.string().trim().min(1, "Give the checklist a name").max(200),
+  description: z
+    .string()
+    .max(2000)
+    .optional()
+    .nullable()
+    .transform((s) => (s?.trim() ? s.trim() : null)),
+  outline: z.string().max(100_000),
+});
+
+export async function createChecklistTemplate(actor: TemplateActor, input: z.input<typeof templateSchema>) {
+  requireTemplateManager(actor);
+  const data = parse(templateSchema, input);
+  const items = outlineItems(data.outline);
+  const template = await db.$transaction(async (tx) => {
+    const t = await tx.workChecklistTemplate.create({ data: { name: data.name, description: data.description, createdById: actor.userId } });
+    await tx.workChecklistItemTemplate.createMany({ data: items.map((item, i) => ({ ...item, templateId: t.id, sortOrder: i + 1 })) });
+    return t;
+  });
+  await recordAudit({ entityType: "WorkChecklistTemplate", entityId: template.id, action: "create", actorId: actor.userId, newValue: { name: template.name, items: items.length } });
+  return template;
+}
+
+export async function updateChecklistTemplate(
+  actor: TemplateActor,
+  id: string,
+  input: { name?: string; description?: string | null; outline?: string; active?: boolean }
+) {
+  requireTemplateManager(actor);
+  const before = await db.workChecklistTemplate.findUnique({ where: { id }, include: { _count: { select: { items: true } } } });
+  if (!before) throw new UserFacingError("That checklist doesn't exist");
+  const data = parse(templateSchema.partial(), input);
+  const items = input.outline !== undefined ? outlineItems(input.outline) : null;
+  await db.$transaction(async (tx) => {
+    await tx.workChecklistTemplate.update({
+      where: { id },
+      data: {
+        ...(data.name !== undefined && { name: data.name }),
+        ...(data.description !== undefined && { description: data.description }),
+        ...(input.active !== undefined && { active: input.active }),
+      },
+    });
+    if (items) {
+      // Projects already made from it keep their own tasks: only new checklists change.
+      await tx.workChecklistItemTemplate.deleteMany({ where: { templateId: id } });
+      await tx.workChecklistItemTemplate.createMany({ data: items.map((item, i) => ({ ...item, templateId: id, sortOrder: i + 1 })) });
+    }
+  });
+  await recordAudit({
+    entityType: "WorkChecklistTemplate",
+    entityId: id,
+    action: "update",
+    actorId: actor.userId,
+    oldValue: { name: before.name, active: before.active, items: before._count.items },
+    newValue: { name: data.name ?? before.name, active: input.active ?? before.active, items: items?.length ?? before._count.items },
+  });
+}
+
+export async function deleteChecklistTemplate(actor: TemplateActor, id: string) {
+  requireTemplateManager(actor);
+  const t = await db.workChecklistTemplate.findUnique({ where: { id } });
+  if (!t) throw new UserFacingError("That checklist is already gone");
+  await db.workChecklistTemplate.delete({ where: { id } });
+  await recordAudit({ entityType: "WorkChecklistTemplate", entityId: id, action: "delete", actorId: actor.userId, oldValue: t.name });
+}
+
+/** Adds the starter checklists this workspace doesn't have yet (by name). */
+export async function addStarterChecklists(actor: TemplateActor) {
+  requireTemplateManager(actor);
+  const have = new Set((await db.workChecklistTemplate.findMany({ select: { name: true } })).map((t) => t.name.toLowerCase()));
+  const added: string[] = [];
+  for (const s of STARTER_CHECKLISTS) {
+    if (have.has(s.name.toLowerCase())) continue;
+    await createChecklistTemplate(actor, { name: s.name, description: s.description, outline: s.outline });
+    added.push(s.name);
+  }
+  return added;
+}
+
+// ---- Adding a checklist to a client's workspace -----------------------------
+
+const addSchema = z.object({
+  orgId: z.string().min(1),
+  templateId: z.string().min(1, "Pick a checklist"),
+  /** Template items to include (untick what isn't in the client's agreement). Omitted = all. */
+  itemIds: z.array(z.string()).max(500).optional(),
+  /** Home accounts of the people to assign every item to. */
+  assigneeHomeUserIds: z.array(z.string()).max(50).default([]),
+  startDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-11")
+    .optional()
+    .nullable()
+    .or(z.literal("").transform(() => null)),
+  name: z.string().trim().max(200).optional().nullable(),
+});
+
+export type AddChecklistInput = z.input<typeof addSchema>;
+
+/**
+ * Makes a client-visible project in the client's workspace from a template,
+ * one task per included item, as the adder's linked account there. Returns
+ * the project and the assignment notifications to send (in that workspace).
+ */
+export async function addChecklistToWorkspace(actor: AssignmentActor, input: AddChecklistInput) {
+  const data = parse(addSchema, input);
+  const access = await checklistAccess(actor, data.orgId);
+  const { org } = access;
+  if (!access.myLinkedUserId) throw new UserFacingError(`Assign yourself to ${org.name} first: the checklist is added as you there`);
+  const creatorId = access.myLinkedUserId;
+
+  const template = await tenantDb(actor.orgId).workChecklistTemplate.findUnique({
+    where: { id: data.templateId },
+    include: { items: { orderBy: { sortOrder: "asc" } } },
+  });
+  if (!template || !template.active) throw new UserFacingError("That checklist isn't available");
+  const wanted = data.itemIds ? new Set(data.itemIds) : null;
+  const items = template.items.filter((i) => !wanted || wanted.has(i.id));
+  if (items.length === 0) throw new UserFacingError("Keep at least one item");
+
+  const team = await workspaceTeam(org.id);
+  const byHome = new Map(team.map((t) => [t.homeUserId, t]));
+  const assignees = [...new Set(data.assigneeHomeUserIds)].map((id) => {
+    const person = byHome.get(id);
+    if (!person) throw new UserFacingError(`Pick people assigned to ${org.name}`);
+    return person;
+  });
+
+  const start = data.startDate || null;
+  const due = (offset: number | null) => (start && offset != null ? new Date(`${addDays(start, offset)}T00:00:00Z`) : null);
+  const lastDue = items.reduce<Date | null>((max, i) => {
+    const d = due(i.dueOffsetDays);
+    return d && (!max || d > max) ? d : max;
+  }, null);
+  const projectName = data.name?.trim() || template.name;
+
+  const result = await runAsTenant(org, async () => {
+    const created = await db.$transaction(async (tx) => {
+      const project = await tx.workProject.create({
+        data: {
+          name: projectName,
+          description: template.description,
+          color: "teal",
+          clientVisible: true,
+          checklistName: template.name,
+          startDate: start ? new Date(`${start}T00:00:00Z`) : null,
+          dueDate: lastDue,
+          createdById: creatorId,
+        },
+      });
+      const taskIds: string[] = [];
+      for (const [i, item] of items.entries()) {
+        const task = await tx.workTask.create({
+          data: {
+            projectId: project.id,
+            title: item.title,
+            description: item.description,
+            section: item.section,
+            dueDate: due(item.dueOffsetDays),
+            clientVisible: true,
+            sortOrder: i + 1,
+            createdById: creatorId,
+            assignees: { create: assignees.map((a) => ({ userId: a.linkedUserId })) },
+          },
+          select: { id: true },
+        });
+        taskIds.push(task.id);
+      }
+      return { project, taskIds };
+    });
+    await recordAudit({
+      entityType: "WorkProject",
+      entityId: created.project.id,
+      action: "add_checklist",
+      actorId: creatorId,
+      newValue: { checklist: template.name, items: items.length, assignees: assignees.map((a) => a.name), startDate: start },
+    });
+    return created;
+  });
+
+  await recordAudit({
+    entityType: "WorkspaceChecklist",
+    entityId: result.project.id,
+    action: "add_checklist",
+    actorId: actor.userId,
+    newValue: { workspace: org.name, checklist: template.name, items: items.length, assignees: assignees.map((a) => a.name) },
+  });
+
+  const notifications: WorkNotification[] = assignees
+    .filter((a) => a.linkedUserId !== creatorId)
+    .map((a) => ({
+      userId: a.linkedUserId,
+      type: "WORK_TASK_ASSIGNED",
+      message: `You were assigned ${items.length} ${items.length === 1 ? "item" : "items"} in the "${projectName}" checklist (${org.name})`,
+      entityType: "WorkTask",
+      entityId: result.taskIds[0],
+    }));
+  return { project: { id: result.project.id, name: projectName }, org, creatorId, notifications, itemCount: items.length };
+}
+
+// ---- Reading checklists from the managing company ---------------------------
+
+/** A completion instant as the workspace's calendar day. */
+export function dayIn(d: Date, timeZone: string) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+
+function todayIn(timeZone: string) {
+  return dayIn(new Date(), timeZone);
+}
+
+async function orgTimeZone(slug: string) {
+  return (await getOrgBySlug(slug))?.timezone || DEFAULT_TIMEZONE;
+}
+
+/** The checklist projects in a client workspace, with progress, for the Client workspaces page. */
+export async function listWorkspaceChecklists(actor: AssignmentActor, orgId: string) {
+  const { org, myLinkedUserId } = await checklistAccess(actor, orgId);
+  const t = tenantDb(org.id);
+  const [projects, timeZone] = await Promise.all([
+    t.workProject.findMany({
+      where: { checklistName: { not: null }, status: { not: "ARCHIVED" } },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        name: true,
+        checklistName: true,
+        status: true,
+        createdAt: true,
+        tasks: {
+          where: { parentId: null },
+          select: { status: true, dueDate: true, completedAt: true, completedBy: { select: { name: true } } },
+        },
+      },
+    }),
+    orgTimeZone(org.slug),
+  ]);
+  const today = todayIn(timeZone);
+  return {
+    org,
+    canOpen: Boolean(myLinkedUserId),
+    checklists: projects.map((p) => {
+      const last = p.tasks.filter((x) => x.status === "DONE" && x.completedAt).sort((a, b) => b.completedAt!.getTime() - a.completedAt!.getTime())[0];
+      return {
+        id: p.id,
+        name: p.name,
+        checklistName: p.checklistName,
+        status: p.status,
+        ...checklistProgress(p.tasks),
+        overdue: p.tasks.filter((x) => isOverdue({ status: x.status as WorkTaskStatus, dueDate: x.dueDate }, today)).length,
+        lastCompleted: last ? { day: dayIn(last.completedAt!, timeZone), by: last.completedBy?.name ?? null } : null,
+      };
+    }),
+  };
+}
+
+/** One checklist in a client workspace, read from the managing company (read-only there). */
+export async function getWorkspaceChecklist(actor: AssignmentActor, slug: string, projectId: string) {
+  const { org, myLinkedUserId } = await checklistAccessBySlug(actor, slug);
+  const t = tenantDb(org.id);
+  const project = await t.workProject.findFirst({ where: { id: projectId, checklistName: { not: null } } });
+  if (!project) return null;
+  const [tasks, timeZone] = await Promise.all([
+    t.workTask.findMany({
+      where: { projectId, parentId: null },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        section: true,
+        status: true,
+        dueDate: true,
+        completedAt: true,
+        clientVisible: true,
+        completedBy: { select: { name: true } },
+        assignees: { select: { user: { select: { id: true, name: true } } } },
+        _count: { select: { files: true } },
+      },
+    }),
+    orgTimeZone(org.slug),
+  ]);
+  const rows: ChecklistRow[] = tasks.map((x) => ({
+    id: x.id,
+    title: x.title,
+    description: x.description,
+    section: x.section,
+    status: x.status as WorkTaskStatus,
+    dueDate: x.dueDate ? x.dueDate.toISOString().slice(0, 10) : null,
+    completedDay: x.status === "DONE" && x.completedAt ? dayIn(x.completedAt, timeZone) : null,
+    completedBy: x.status === "DONE" ? (x.completedBy?.name ?? null) : null,
+    assignees: x.assignees.map((a) => a.user),
+    fileCount: x._count.files,
+    clientVisible: x.clientVisible,
+  }));
+  return { org, canOpen: Boolean(myLinkedUserId), project: { id: project.id, name: project.name, checklistName: project.checklistName, description: project.description }, rows, today: todayIn(timeZone) };
+}
+
+// ---- Named completion notices ----------------------------------------------
+
+/**
+ * A checklist task was just finished in the current workspace by `actorId`:
+ * the managing company's managers hear it by name in their own workspace,
+ * and — when the client can see the task — the client's owner in theirs.
+ * FYI notices (the bell, then the evening digest), never emailed one by one.
+ * Never the person who finished it.
+ */
+export async function notifyChecklistCompletion(
+  task: { id: string; title: string; clientVisible: boolean; project: { id: string; name: string; clientVisible: boolean } },
+  actorId: string,
+  orgId: string
+) {
+  const [actor, audience] = await Promise.all([
+    db.user.findUnique({ where: { id: actorId }, select: { name: true } }),
+    checklistCompletionAudience(orgId),
+  ]);
+  if (!audience) return { home: 0, client: 0 };
+  const by = actor?.name ?? "Someone";
+  const actorHome = await homeUserIdOfLinked(actorId);
+
+  const homeIds = audience.homeUserIds.filter((id) => id !== actorHome);
+  if (homeIds.length) {
+    const message = `${by} completed "${task.title}" — ${audience.workspace.name} · ${task.project.name}`;
+    const entityId = `${audience.workspace.slug}:${task.project.id}:${task.id}`;
+    await runAsTenant(audience.home, () =>
+      db.notification.createMany({ data: homeIds.map((userId) => ({ userId, type: "WORK_TASK_COMPLETED" as const, message, entityType: "ClientChecklist", entityId })) })
+    );
+  }
+
+  let client = 0;
+  if (task.clientVisible && task.project.clientVisible) {
+    const owners = await db.user.findMany({
+      where: { id: { not: actorId }, role: "OWNER", active: true, assignedFromUserId: null },
+      select: { id: true },
+    });
+    if (owners.length) {
+      const message = `${by} completed "${task.title}" in ${task.project.name}`;
+      await db.notification.createMany({ data: owners.map((o) => ({ userId: o.id, type: "WORK_TASK_COMPLETED" as const, message, entityType: "WorkTask", entityId: task.id })) });
+      client = owners.length;
+    }
+  }
+  return { home: homeIds.length, client };
+}
+
+// ---- Client progress (Phase 2b) ---------------------------------------------
+
+export type ChecklistSummary = {
+  workspace: { id: string; slug: string; name: string };
+  projectId: string;
+  name: string;
+  status: string;
+  done: number;
+  total: number;
+  pct: number;
+  completedThisWeek: number;
+  overdue: number;
+  /** Started (not "to do") open items with no activity for NO_MOVEMENT_WORKING_DAYS+ working days. */
+  noMovement: number;
+  lastUpdate: { at: Date; day: string; by: string | null } | null;
+};
+
+const MOVEMENT_KINDS = ["STATUS_CHANGED", "REPORTED", "FILE_ADDED", "COMMENTED", "CREATED"] as const;
+
+/**
+ * Every checklist in one client workspace with its progress — no access
+ * check; callers decide who may see it. `now` for tests.
+ */
+export async function summarizeWorkspaceChecklists(workspace: { id: string; slug: string; name: string }, now = new Date()): Promise<ChecklistSummary[]> {
+  const t = tenantDb(workspace.id);
+  const timeZone = await orgTimeZone(workspace.slug);
+  const today = dayIn(now, timeZone);
+  const weekStart = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7));
+  const projects = await t.workProject.findMany({
+    where: { checklistName: { not: null }, status: { not: "ARCHIVED" } },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      name: true,
+      status: true,
+      tasks: { where: { parentId: null }, select: { id: true, status: true, dueDate: true, completedAt: true, createdAt: true } },
+    },
+  });
+  if (projects.length === 0) return [];
+  const ids = projects.map((p) => p.id);
+  const [lastByTask, latest] = await Promise.all([
+    t.workTaskActivity.groupBy({ by: ["taskId"], where: { projectId: { in: ids }, kind: { in: [...MOVEMENT_KINDS] } }, _max: { occurredAt: true } }),
+    Promise.all(
+      ids.map((projectId) =>
+        t.workTaskActivity.findFirst({
+          where: { projectId, kind: { in: [...MOVEMENT_KINDS] } },
+          orderBy: { occurredAt: "desc" },
+          select: { occurredAt: true, actor: { select: { name: true } } },
+        })
+      )
+    ),
+  ]);
+  const lastActivity = new Map(lastByTask.map((r) => [r.taskId, r._max.occurredAt]));
+  return projects.map((p, i) => {
+    const open = p.tasks.filter((x) => x.status !== "DONE" && x.status !== "CANCELLED");
+    const last = latest[i];
+    return {
+      workspace,
+      projectId: p.id,
+      name: p.name,
+      status: p.status,
+      ...checklistProgress(p.tasks),
+      completedThisWeek: p.tasks.filter((x) => x.status === "DONE" && x.completedAt && dayIn(x.completedAt, timeZone) >= weekStart).length,
+      overdue: p.tasks.filter((x) => isOverdue({ status: x.status as WorkTaskStatus, dueDate: x.dueDate }, today)).length,
+      noMovement: open.filter((x) => {
+        if (x.status === "TODO") return false;
+        const at = lastActivity.get(x.id) ?? x.createdAt;
+        return workingDaysBetween(dayIn(at, timeZone), today) >= NO_MOVEMENT_WORKING_DAYS;
+      }).length,
+      lastUpdate: last ? { at: last.occurredAt, day: dayIn(last.occurredAt, timeZone), by: last.actor.name } : null,
+    };
+  });
+}
+
+/** Client progress: every checklist across the workspaces `actor` follows (managers: all). */
+export async function checklistOverview(actor: AssignmentActor, now = new Date()) {
+  const workspaces = await checklistWorkspaces(actor);
+  const rows = (await Promise.all(workspaces.map((w) => summarizeWorkspaceChecklists(w, now)))).flat();
+  return { workspaces, rows };
+}
+
+/** The checklists of the workspaces linked to one of the managing company's clients. */
+export async function checklistsForClient(actor: AssignmentActor, clientId: string, now = new Date()) {
+  const workspaces = await workspacesForClient(actor, clientId);
+  return Promise.all(workspaces.map(async (w) => ({ ...w, checklists: await summarizeWorkspaceChecklists(w, now) })));
+}

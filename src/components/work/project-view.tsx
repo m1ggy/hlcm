@@ -31,6 +31,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { AvatarInitials } from "@/components/ui/avatar-initials";
 import { PriorityLabel, StatusDot, SubtaskProgress, formatDay } from "./work-status";
 import { TaskSheet } from "./task-sheet";
+import { ChecklistTable } from "./checklist-table";
 
 type Activity = {
   id: string;
@@ -48,6 +49,7 @@ const UNASSIGNED = "__none__";
 export function ProjectView({
   projectId,
   projectClientVisible,
+  checklist = false,
   tasks,
   activity,
   scope,
@@ -59,6 +61,8 @@ export function ProjectView({
   projectId: string;
   /** The client can see this project (and so a visible task's updates). */
   projectClientVisible: boolean;
+  /** Made from a service checklist: opens on the Checklist table. */
+  checklist?: boolean;
   tasks: ProjectTask[];
   activity: Activity[];
   scope: WorkScope;
@@ -110,9 +114,10 @@ export function ProjectView({
 
   return (
     <>
-      <Tabs defaultValue="list" className="gap-4">
+      <Tabs defaultValue={checklist ? "checklist" : "list"} className="gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <TabsList>
+            {checklist && <TabsTrigger value="checklist">Checklist</TabsTrigger>}
             <TabsTrigger value="list">List</TabsTrigger>
             <TabsTrigger value="board">Board</TabsTrigger>
             <TabsTrigger value="activity">Activity</TabsTrigger>
@@ -145,6 +150,29 @@ export function ProjectView({
           </div>
         </div>
 
+        {checklist && (
+          <TabsContent value="checklist">
+            <ChecklistTable
+              rows={filtered.map((t) => ({
+                id: t.id,
+                title: t.title,
+                description: t.description,
+                section: t.section,
+                status: t.status,
+                dueDate: t.dueDate,
+                completedDay: t.completedDay,
+                completedBy: t.completedBy,
+                assignees: t.assignees,
+                fileCount: t.fileCount,
+                clientVisible: t.clientVisible,
+              }))}
+              today={today}
+              editable={scope.canEditTasks}
+              projectClientVisible={projectClientVisible}
+              onOpen={openTask}
+            />
+          </TabsContent>
+        )}
         <TabsContent value="list">
           {tasks.length === 0 && scope.canEditTasks ? (
             <EmptyProject onNew={() => setCreating(true)} />

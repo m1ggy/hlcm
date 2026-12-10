@@ -10,6 +10,7 @@ import { ProjectView } from "@/components/work/project-view";
 import { ProjectFormDialog } from "@/components/work/project-form-dialog";
 import { RequestTaskDialog } from "@/components/work/request-task-dialog";
 import { formatDay } from "@/components/work/work-status";
+import { ChecklistProgress } from "@/components/work/checklist-table";
 
 export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ task?: string }> }) {
   const [{ id }, { task }] = await Promise.all([params, searchParams]);
@@ -44,7 +45,9 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
               )}
             </h1>
             {project.description && <p className="max-w-prose text-sm whitespace-pre-wrap text-muted-foreground">{project.description}</p>}
+            {project.checklistName && <ChecklistProgress rows={tasks} className="pt-1" />}
             <p className="text-xs text-muted-foreground tabular-nums">
+              {project.checklistName && `Checklist: ${project.checklistName} · `}
               {done} of {counted.length} tasks done
               {project.lead && ` · Lead: ${project.lead.name}`}
               {project.dueDate && ` · Due ${formatDay(project.dueDate, { month: "short", day: "numeric", year: "numeric" })}`}
@@ -76,6 +79,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       <ProjectView
         projectId={project.id}
         projectClientVisible={project.clientVisible}
+        checklist={Boolean(project.checklistName)}
         tasks={tasks}
         activity={activity}
         scope={scope}

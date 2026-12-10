@@ -61,6 +61,8 @@ import {
 } from "@/components/ui/breadcrumb";
 import { STATUS_BADGE_VARIANT, STATUS_LABELS, ApplicationStatus } from "@/lib/status";
 import { CaregiverClientProfile } from "@/components/clients/caregiver-client-profile";
+import { ClientWorkspaceCard } from "@/components/clients/client-workspace-card";
+import { checklistsForClient } from "@/lib/service-checklists";
 
 // ?tab= picks the opening tab, so other pages (and the Overview's own
 // "View all" links) can deep-link into one.
@@ -155,6 +157,11 @@ export default async function ClientDetailPage({
     canManageInvoices ? listClientAdjustments(id) : Promise.resolve([]),
     listClientServiceTasks(id),
   ]);
+  // The client's own workspace, when one is linked (docs/service-checklists-plan.md, Phase 2b).
+  const clientWorkspaces = await checklistsForClient(
+    { userId: session!.user.id, orgId: session!.user.organizationId, role: session!.user.role },
+    id
+  );
   const mcoCredentialsWithStages = await Promise.all(
     mcoCredentials.map(async (c) => ({ ...c, reachableStages: await listReachableMcoStages(c.id) }))
   );
@@ -265,6 +272,8 @@ export default async function ClientDetailPage({
               </>
             )}
           </div>
+
+          <ClientWorkspaceCard workspaces={clientWorkspaces} />
 
           <div className="grid gap-6 xl:grid-cols-5">
             <div className="xl:col-span-3">

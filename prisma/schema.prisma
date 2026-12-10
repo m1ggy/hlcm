@@ -61,6 +61,11 @@ model Organization {
   // (WorkspaceAssignment). Null = nobody manages it.
   managedByOrgId            String?
   managedBy                 Organization?  @relation("ManagedWorkspaces", fields: [managedByOrgId], references: [id])
+  // For a managed client workspace: the managing company's own Client record
+  // for this company (docs/service-checklists-plan.md, Phase 2b), so the
+  // client's page there shows its checklist progress. Plain id, no relation:
+  // the Client row lives in the managing org's tenant.
+  linkedClientId            String?
   managedWorkspaces         Organization[] @relation("ManagedWorkspaces")
   createdAt                 DateTime       @default(now())
   updatedAt                 DateTime       @updatedAt
@@ -73,6 +78,8 @@ model Organization {
   workTaskActivities    WorkTaskActivity[]
   workSummaryNotes      WorkSummaryNote[]
   workTaskTemplates     WorkTaskTemplate[]
+  workChecklistTemplates     WorkChecklistTemplate[]
+  workChecklistItemTemplates WorkChecklistItemTemplate[]
   assignmentsIn         WorkspaceAssignment[]   @relation("AssignmentOrg")
   eodReports            EodReport[]
   calendarEvents        CalendarEvent[]
@@ -446,6 +453,9 @@ enum NotificationType {
   WORK_TASK_URGENT
   // A manager nudged the people on a task that's gone quiet.
   WORK_TASK_NUDGED
+  // Someone finished a service checklist item (docs/service-checklists-plan.md):
+  // the managing company's managers hear it by name, in their own workspace.
+  WORK_TASK_COMPLETED
 }
 
 enum InvoiceStatus {
@@ -3143,6 +3153,9 @@ model WorkProject {
   leadId         String?
   startDate      DateTime?         @db.Date
   dueDate        DateTime?         @db.Date
+  // Made from a service checklist template (docs/service-checklists-plan.md):
+  // the template's name. Such a project opens on its Checklist view.
+  checklistName  String?
   sortOrder      Int               @default(0)
   createdBy      User              @relation("WorkProjectCreatedBy", fields: [createdById], references: [id])
   createdById    String
@@ -3169,6 +3182,9 @@ model WorkTask {
   subtasks        WorkTask[]       @relation("WorkSubtasks")
   title           String
   description     String?
+  // The checklist section it sits under (e.g. "Policies & procedures"), for
+  // tasks made from a service checklist. Null = no section.
+  section         String?
   status          WorkTaskStatus   @default(TODO)
   priority        WorkTaskPriority @default(NORMAL)
   startDate       DateTime?        @db.Date
@@ -3560,6 +3576,44 @@ model WorkTaskTemplate {
   @@index([organizationId])
   @@index([projectId])
   @@map("work_task_templates")
+}
+
+// A service checklist (docs/service-checklists-plan.md): the tasks CTK does
+// for one service, kept in the managing company's workspace and added to a
+// client's workspace as a project, one task per item.
+model WorkChecklistTemplate {
+  id             String                      @id @default(cuid())
+  organizationId String                      @default(dbgenerated("current_org_id()"))
+  organization   Organization                @relation(fields: [organizationId], references: [id])
+  name           String
+  description    String?
+  active         Boolean                     @default(true)
+  // Plain id (no relation): only shown in the audit log.
+  createdById    String
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+  items          WorkChecklistItemTemplate[]
+
+  @@index([organizationId])
+  @@map("work_checklist_templates")
+}
+
+model WorkChecklistItemTemplate {
+  id             String                @id @default(cuid())
+  organizationId String                @default(dbgenerated("current_org_id()"))
+  organization   Organization          @relation(fields: [organizationId], references: [id])
+  template       WorkChecklistTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  templateId     String
+  section        String?
+  title          String
+  description    String?
+  sortOrder      Int                   @default(0)
+  // Due this many days after the checklist's start date. Null = no due date.
+  dueOffsetDays  Int?
+
+  @@index([organizationId])
+  @@index([templateId])
+  @@map("work_checklist_item_templates")
 }
 
 // One text message the app sent (docs/forms-plan.md, Phase 5) — who, why,

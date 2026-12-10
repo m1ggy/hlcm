@@ -16,6 +16,7 @@ import {
   type WorkTaskStatus,
 } from "@/lib/work";
 import { listAssignableUsers } from "@/lib/work-data";
+import { notifyChecklistCompletion } from "@/lib/service-checklists";
 import type { $Enums } from "@/generated/prisma/client";
 
 // Changes to projects and tasks (docs/workspace-tasks-plan.md, Phase 2). No
@@ -83,7 +84,7 @@ async function logActivity(
 async function findVisibleTask(actor: WorkActor, taskId: string) {
   const task = await db.workTask.findFirst({
     where: { id: taskId, ...taskWhere(actor.scope) },
-    include: { project: { select: { id: true, name: true, clientVisible: true, leadId: true } }, assignees: { select: { userId: true } } },
+    include: { project: { select: { id: true, name: true, clientVisible: true, leadId: true, checklistName: true } }, assignees: { select: { userId: true } } },
   });
   if (!task) throw new UserFacingError("That task doesn't exist or you can't see it");
   return task;
@@ -168,6 +169,7 @@ const taskSchema = z.object({
   parentId: z.string().optional().nullable(),
   title: z.string().trim().min(1, "Give the task a title").max(500),
   description: optionalText,
+  section: z.string().trim().max(200).optional().nullable().transform((s) => (s ? s : null)),
   status: z.enum(WORK_TASK_STATUSES).optional(),
   priority: z.enum(WORK_TASK_PRIORITIES).optional(),
   startDate: optionalDate,
@@ -221,6 +223,7 @@ export async function createTask(actor: WorkActor, input: TaskInput) {
       parentId: data.parentId || null,
       title: data.title,
       description: data.description,
+      section: data.section ?? null,
       status,
       priority: data.priority ?? "NORMAL",
       startDate: data.startDate ?? null,
@@ -261,6 +264,7 @@ export async function updateTask(actor: WorkActor, taskId: string, patch: TaskPa
     data: {
       ...(data.title !== undefined && { title: data.title }),
       ...(data.description !== undefined && { description: data.description }),
+      ...(data.section !== undefined && { section: data.section }),
       ...(data.priority !== undefined && { priority: data.priority }),
       ...(data.startDate !== undefined && { startDate: data.startDate }),
       ...(data.dueDate !== undefined && { dueDate: data.dueDate }),
@@ -278,6 +282,15 @@ export async function updateTask(actor: WorkActor, taskId: string, patch: TaskPa
   if (statusChanged) {
     await logActivity(task, actor.userId, "STATUS_CHANGED", { from: before.status, to: task.status });
     if (task.status === "DONE" && task.repeat) await createNextOccurrence(actor, task.id);
+    if (task.status === "DONE" && before.project.checklistName && actor.orgKind === "TASKS") {
+      // Named completion notice (docs/service-checklists-plan.md). A failed
+      // notice never undoes the change itself.
+      try {
+        await notifyChecklistCompletion({ id: task.id, title: task.title, clientVisible: task.clientVisible, project: before.project }, actor.userId, task.organizationId);
+      } catch (error) {
+        console.error("Failed to send checklist completion notices:", error);
+      }
+    }
   }
   if (data.dueDate !== undefined && day(before.dueDate) !== day(task.dueDate)) {
     await logActivity(task, actor.userId, "DUE_CHANGED", { from: day(before.dueDate), to: day(task.dueDate) });

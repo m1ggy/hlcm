@@ -78,15 +78,20 @@ export async function getProject(scope: WorkScope, projectId: string) {
     include: { lead: userName },
   });
   if (!project) return null;
+  const timeZone = await currentWorkspaceTimezone();
   const tasks = await db.workTask.findMany({
     where: { projectId, parentId: null, ...taskWhere(scope) },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     select: {
       id: true,
       title: true,
+      description: true,
+      section: true,
       status: true,
       priority: true,
       dueDate: true,
+      completedAt: true,
+      completedBy: userName,
       clientVisible: true,
       isClientRequest: true,
       approvedAt: true,
@@ -101,9 +106,14 @@ export async function getProject(scope: WorkScope, projectId: string) {
     tasks: tasks.map((t) => ({
       id: t.id,
       title: t.title,
+      description: t.description,
+      section: t.section,
       status: t.status as WorkTaskStatus,
       priority: t.priority,
       dueDate: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : null,
+      // The workspace's calendar day it was finished, and by whom (checklist view).
+      completedDay: t.status === "DONE" && t.completedAt ? new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(t.completedAt) : null,
+      completedBy: t.status === "DONE" ? (t.completedBy?.name ?? null) : null,
       clientVisible: t.clientVisible,
       isClientRequest: t.isClientRequest,
       // A client request no manager has accepted yet (Phase 5 approval queue).
