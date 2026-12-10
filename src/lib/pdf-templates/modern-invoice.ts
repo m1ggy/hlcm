@@ -8,8 +8,8 @@
 // number is sent again as it grows.
 import { currentOrganization } from "@/lib/db";
 import { PDFDocument, StandardFonts, rgb, type PDFPage } from "pdf-lib";
-import { PAGE_SIZE, drawFitted, embedPdfFont, fitText, isPastDue, money, wrapText, type InvoicePdfInput } from "@/lib/invoice-pdf";
-import { displayInvoiceNumber, handledByName, invoiceContact, lineBalances, ownerNamesLabel } from "@/lib/invoice-format";
+import { PAGE_SIZE, drawFitted, embedPdfFont, fitText, money, toBePaidStatus, wrapText, type InvoicePdfInput } from "@/lib/invoice-pdf";
+import { dueNowAndUpcoming, displayInvoiceNumber, handledByName, invoiceContact, lineBalances, lineDueDay, ownerNamesLabel, upcomingAfter } from "@/lib/invoice-format";
 import { DEFAULT_TIMEZONE, toDateInputValue } from "@/lib/time-entries";
 import {
   BOTTOM_LIMIT,
@@ -63,7 +63,8 @@ const PAY_COLS: Col[] = [
 ];
 const PAY_LABELS = ["DATE", "METHOD", "PAID BY", "REFERENCE", "APPLIED TO", "AMOUNT"];
 
-// To be paid: Invoice / Issued / Due / Total / Balance — the client's open invoices.
+// To be paid: Invoice / Issued / Due / Status / Amount — the client's open
+// invoices, one row per installment.
 const TBP_COLS: Col[] = [
   { x: LEFT, width: 150 },
   { x: LEFT + 150, width: 78 },
@@ -71,7 +72,8 @@ const TBP_COLS: Col[] = [
   { x: 394, width: 95 },
   { x: 489, width: RIGHT - 489 },
 ];
-const TBP_LABELS = ["INVOICE", "ISSUED", "DUE", "TOTAL", "BALANCE"];
+const TBP_LABELS = ["INVOICE", "ISSUED", "DUE", "STATUS", "AMOUNT"];
+const UPCOMING_BLUE = rgb(0.15, 0.35, 0.65);
 const OVERDUE_RED = rgb(0.7, 0.15, 0.12);
 
 const BALANCE_ROW_HEIGHT = 34;
@@ -84,12 +86,14 @@ const MIN_ROWS = 5;
 const DESCRIPTION_SIZE = 9;
 const DESCRIPTION_LINE = 11;
 // Room kept at the right of the description cell for the status tag.
-const TAG_SPACE = 44;
+const TAG_SPACE = 52;
 
 const TAGS = {
   PAID: { label: "PAID", fill: rgb(0.89, 0.953, 0.898), color: rgb(0.18, 0.49, 0.2) },
   PARTIAL: { label: "PARTIAL", fill: rgb(1, 0.949, 0.851), color: rgb(0.66, 0.42, 0) },
   OPEN: { label: "OPEN", fill: rgb(0.992, 0.91, 0.91), color: rgb(0.7, 0.15, 0.12) },
+  // Not due yet: dated after the invoice's due date (see invoiceInstallments).
+  UPCOMING: { label: "UPCOMING", fill: rgb(0.89, 0.925, 0.98), color: rgb(0.15, 0.35, 0.65) },
 } as const;
 type Tag = keyof typeof TAGS;
 
@@ -111,7 +115,10 @@ export async function generateModernInvoicePdf(invoice: InvoicePdfInput): Promis
   const balances = lineBalances(invoice.lineItems, invoice.amountPaid, invoice.payments);
   // Today's calendar date where the business is, as a UTC-midnight Date —
   // what shortDate expects.
-  const statementDate = new Date(toDateInputValue(new Date(), DEFAULT_TIMEZONE));
+  const today = toDateInputValue(new Date(), DEFAULT_TIMEZONE);
+  const statementDate = new Date(today);
+  // A draft's PDF (a preview) splits the same way a sent one would.
+  const split = dueNowAndUpcoming({ ...invoice, status: invoice.status === "DRAFT" ? "SENT" : invoice.status }, today);
 
   const handledBy = handledByName(invoice);
   const owners = ownerNamesLabel(invoice.client);
@@ -166,7 +173,9 @@ export async function generateModernInvoicePdf(invoice: InvoicePdfInput): Promis
     const label = li.quantity === 1 ? li.description : `${li.description} (${li.quantity} × ${money(li.unitPrice)})`;
     const description = wrapText(label, fonts.font, DESCRIPTION_SIZE, COLS[1].width - 10 - TAG_SPACE);
     const b = balances[i];
-    const tag: Tag | null = isVoid || b.amount <= 0 ? null : b.due <= 0 ? "PAID" : b.paid > 0 ? "PARTIAL" : "OPEN";
+    const upcoming = b.due > 0 && lineDueDay(li, invoice) > upcomingAfter(invoice, today);
+    const tag: Tag | null =
+      isVoid || b.amount <= 0 ? null : b.due <= 0 ? "PAID" : upcoming ? "UPCOMING" : b.paid > 0 ? "PARTIAL" : "OPEN";
     return {
       date: shortDate(li.lineDate ?? invoice.issueDate),
       description,
@@ -196,7 +205,8 @@ export async function generateModernInvoicePdf(invoice: InvoicePdfInput): Promis
   // (kept together), the payments received, then the PAYMENT box and closing.
   const paymentText = invoice.sender?.paymentInstructions?.trim() || null;
   const footerText = invoice.footerText?.trim() || null;
-  const totalsHeight = TOTAL_ROW_HEIGHT + BALANCE_ROW_HEIGHT + TOTAL_ROW_HEIGHT + 14;
+  const showUpcoming = !isVoid && split.upcoming > 0;
+  const totalsHeight = TOTAL_ROW_HEIGHT + BALANCE_ROW_HEIGHT + TOTAL_ROW_HEIGHT * (showUpcoming ? 2 : 1) + 14;
   const closingBlockHeight = (paymentText ? infoBoxHeight(fonts, paymentText) + 18 : 0) + closingHeight(fonts, invoice.notes, footerText);
   // Blank filler rows give way before they'd push the rest onto a second page.
   const tableHeight = () => rows.reduce((sum, r) => sum + r.height, HEADER_HEIGHT);
@@ -238,13 +248,21 @@ export async function generateModernInvoicePdf(invoice: InvoicePdfInput): Promis
   const boxWidth = RIGHT - boxX;
   box(page, { x: boxX, top: y, width: boxWidth, height: BALANCE_ROW_HEIGHT, fill: LIGHT_BLUE, border: GRID });
   text(page, "TOTAL AMOUNT DUE", boxX + 6, y + 20, { size: 7.5, font: fonts.bold, color: NAVY });
-  const due = fitText(isVoid ? "VOID" : money(balance), fonts.bold, 15, boxWidth / 2 - 8, 8);
+  // What's owed now; retainers dated ahead are listed as Upcoming below.
+  const due = fitText(isVoid ? "VOID" : money(showUpcoming ? split.dueNow : balance), fonts.bold, 15, boxWidth / 2 - 8, 8);
   textRight(page, due.text, RIGHT - 6, y + 22, { size: due.size, font: fonts.bold, color: isVoid ? GRAY : GOLD });
   y += BALANCE_ROW_HEIGHT;
   box(page, { x: boxX, top: y, width: boxWidth, height: TOTAL_ROW_HEIGHT, fill: CREAM, border: GRID });
   text(page, "Due Date:", boxX + 6, y + 16, { size: 8, font: fonts.font });
   textRight(page, shortDate(invoice.dueDate ?? invoice.issueDate), RIGHT - 6, y + 16, { size: 10, font: fonts.font });
-  y += TOTAL_ROW_HEIGHT + 14;
+  y += TOTAL_ROW_HEIGHT;
+  if (showUpcoming) {
+    box(page, { x: boxX, top: y, width: boxWidth, height: TOTAL_ROW_HEIGHT, fill: CREAM, border: GRID });
+    text(page, "Upcoming (not yet due):", boxX + 6, y + 16, { size: 8, font: fonts.font });
+    textRight(page, money(split.upcoming), RIGHT - 6, y + 16, { size: 10, font: fonts.bold, color: rgb(0.15, 0.35, 0.65) });
+    y += TOTAL_ROW_HEIGHT;
+  }
+  y += 14;
 
   if (payments.length) {
     // The label and header stay with at least the first payment.
@@ -299,17 +317,17 @@ export async function generateModernInvoicePdf(invoice: InvoicePdfInput): Promis
         page = pdfDoc.addPage(PAGE_SIZE);
         y = drawTableHeader(page, fonts, 44, TBP_COLS, TBP_LABELS);
       }
-      const late = isPastDue(row);
+      const status = toBePaidStatus(row);
       drawToBePaidRow(page, fonts, y, {
         cells: [
           row.current ? `${row.number} (this invoice)` : row.number,
           shortDate(row.issueDate),
-          row.dueDate ? `${shortDate(row.dueDate)}${late ? "  OVERDUE" : ""}` : "Upon receipt",
-          money(row.total),
+          row.dueDate ? shortDate(row.dueDate) : "Upon receipt",
+          status.toUpperCase(),
           money(row.balance),
         ],
         bold: row.current,
-        late,
+        status,
       });
       y += PAY_ROW_HEIGHT;
     }
@@ -402,14 +420,22 @@ function drawPaymentRow(page: PDFPage, fonts: Fonts, top: number, values: string
   });
 }
 
-function drawToBePaidRow(page: PDFPage, fonts: Fonts, top: number, row: { cells: string[]; bold: boolean; late: boolean }) {
+function drawToBePaidRow(
+  page: PDFPage,
+  fonts: Fonts,
+  top: number,
+  row: { cells: string[]; bold: boolean; status: "Overdue" | "Due" | "Upcoming" }
+) {
   const baseline = top + PAY_ROW_HEIGHT / 2 + 3;
   const font = row.bold ? fonts.bold : fonts.font;
+  const statusColor = row.status === "Overdue" ? OVERDUE_RED : row.status === "Upcoming" ? UPCOMING_BLUE : undefined;
   TBP_COLS.forEach((col, i) => {
     box(page, { x: col.x, top, width: col.width, height: PAY_ROW_HEIGHT, fill: i === 4 ? LIGHT_BLUE : CREAM, border: GRID });
-    const color = i === 2 && row.late ? OVERDUE_RED : undefined;
-    if (i >= 3) {
+    const color = (i === 2 && row.status === "Overdue") || i === 3 ? statusColor : undefined;
+    if (i === 4) {
       drawFitted(page, row.cells[i], { right: col.x + col.width - 4, y: yFromTop(baseline), size: 8.5, font, maxWidth: col.width - 8, color });
+    } else if (i === 3) {
+      textCenter(page, row.cells[i], col.x, col.width, baseline, { size: 7.5, font: fonts.bold, color });
     } else {
       const fitted = fitText(row.cells[i], font, 8.5, col.width - 10, 6.5);
       text(page, fitted.text, col.x + 5, baseline, { size: fitted.size, font, color });

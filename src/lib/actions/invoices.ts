@@ -13,7 +13,8 @@ import { renderInvoicePdf, renderReceiptPdf, profilePdfFields } from "@/lib/pdf-
 import { resolvePdfTemplate } from "@/lib/pdf-templates/options";
 import { saveBuffer, readStoredFile, deleteStoredFile } from "@/lib/storage";
 import { getInvoiceProfile, getDefaultInvoiceProfile, getInvoiceLogo, parseCcEmails } from "@/lib/invoice-profiles";
-import { displayInvoiceNumber, displayReceiptNumber, formatCalendarDate } from "@/lib/invoice-format";
+import { displayInvoiceNumber, displayReceiptNumber, dueNowAndUpcoming, formatCalendarDate } from "@/lib/invoice-format";
+import { DEFAULT_TIMEZONE, toDateInputValue } from "@/lib/time-entries";
 import {
   MANAGE_ROLES,
   invoiceInclude,
@@ -1194,7 +1195,10 @@ async function sendManualInvoicePdfImpl(id: string, formData?: FormData) {
         { ...invoice, logo, ...profilePdfFields(profile), toBePaid: await loadToBePaid(invoice) },
         resolvePdfTemplate(invoice.pdfTemplate, profile?.invoiceTemplate)
       );
-  const amountDue = (invoice.total ?? 0) - (invoice.amountPaid ?? 0);
+  // Retainers dated ahead aren't owed yet: the email says what's due now.
+  const { dueNow, upcoming } = dueNowAndUpcoming(invoice, toDateInputValue(new Date(), DEFAULT_TIMEZONE));
+  const amountDue = upcoming > 0 ? dueNow : (invoice.total ?? 0) - (invoice.amountPaid ?? 0);
+  const upcomingHtml = upcoming > 0 ? `<p style="margin:8px 0 0">Upcoming (not yet due): ${formatMoney(upcoming)}</p>` : "";
   const attachments = [{ filename: `invoice-${number}.pdf`, content: pdfBytes }, ...invoiceAttachments, ...extraAttachments];
   assertAttachmentsFitInEmail(attachments);
   const { appUrl, brand } = await getEmailBranding();
@@ -1205,7 +1209,7 @@ async function sendManualInvoicePdfImpl(id: string, formData?: FormData) {
     subject: `Invoice ${number} from ${profile?.name ?? brand}`,
     html: renderEmailLayout({
       heading: "Invoice",
-      bodyHtml: `<p style="margin:0 0 8px">Please find invoice ${number} attached${invoice.dueDate ? ` — due ${formatCalendarDate(invoice.dueDate)}` : ""}.</p><p style="margin:0">Amount due: ${formatMoney(amountDue)}</p>`,
+      bodyHtml: `<p style="margin:0 0 8px">Please find invoice ${number} attached${invoice.dueDate ? ` — due ${formatCalendarDate(invoice.dueDate)}` : ""}.</p><p style="margin:0">Amount due: ${formatMoney(amountDue)}</p>${upcomingHtml}`,
       preheader: `Invoice ${number} — ${formatMoney(amountDue)} due`,
       appUrl,
       brand,

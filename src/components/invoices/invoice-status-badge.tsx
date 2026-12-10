@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { dueNowAndUpcoming, type InstallmentInvoice } from "@/lib/invoice-format";
 
 const STATUS_LABELS = {
   DRAFT: "Draft",
@@ -31,9 +32,26 @@ const STATUS_VARIANT: Record<InvoiceStatusValue, "default" | "secondary" | "dest
   VOID: "outline",
 };
 
-export function isInvoiceOverdue(invoice: { status: string; dueDate: Date | string | null }) {
+export function isInvoiceOverdue(
+  invoice: {
+    status: string;
+    dueDate: Date | string | null;
+  } & Partial<Pick<InstallmentInvoice, "issueDate" | "total" | "amountPaid" | "lineItems" | "payments">>
+) {
   if (!invoice.dueDate || invoice.status === "PAID" || invoice.status === "PARTIALLY_PAID" || invoice.status === "VOID")
     return false;
+  // With its lines at hand: overdue only if something due before today is
+  // still unpaid — a retainer dated next month doesn't count yet.
+  if (invoice.lineItems && invoice.issueDate) {
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return (
+      dueNowAndUpcoming(
+        { ...invoice, issueDate: invoice.issueDate, total: invoice.total ?? null, amountPaid: invoice.amountPaid ?? null },
+        today
+      ).overdueSince != null
+    );
+  }
   const due = typeof invoice.dueDate === "string" ? new Date(invoice.dueDate) : invoice.dueDate;
   return due.getTime() < Date.now();
 }

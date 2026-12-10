@@ -10,6 +10,9 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import {
   calendarDay,
   displayInvoiceNumber,
+  dueNowAndUpcoming,
+  lineDueDay,
+  upcomingAfter,
   formatCalendarDate,
   handledByName,
   invoiceContact,
@@ -239,9 +242,15 @@ export type InvoicePdfInput = {
   toBePaid?: ToBePaidRow[];
 };
 
-/** Past its due date as of today where the business is. */
-export function isPastDue(row: ToBePaidRow): boolean {
-  return !!row.dueDate && calendarDay(row.dueDate) < toDateInputValue(new Date(), DEFAULT_TIMEZONE);
+/** Today, "YYYY-MM-DD", where the business is. */
+export function businessToday(): string {
+  return toDateInputValue(new Date(), DEFAULT_TIMEZONE);
+}
+
+/** A "To be paid" row's status: past due, due now, or not due yet. */
+export function toBePaidStatus(row: ToBePaidRow, today = businessToday()): "Overdue" | "Due" | "Upcoming" {
+  const day = row.dueDate ? calendarDay(row.dueDate) : today;
+  return day < today ? "Overdue" : row.upcoming ? "Upcoming" : "Due";
 }
 
 export const money = formatMoney;
@@ -411,6 +420,9 @@ export async function generateInvoicePdf(invoice: InvoicePdfInput): Promise<Uint
   ];
   const isVoid = invoice.status === "VOID";
   const balances = lineBalances(invoice.lineItems, invoice.amountPaid, invoice.payments);
+  const today = businessToday();
+  // A draft's PDF (a preview) splits the same way a sent one would.
+  const split = dueNowAndUpcoming({ ...invoice, status: invoice.status === "DRAFT" ? "SENT" : invoice.status }, today);
   const drawHeader = () => {
     for (const col of cols) cursor.page.drawText(col.label, { x: col.x, y: cursor.y, size: 10, font: boldFont });
     cursor.y -= 6;
@@ -423,12 +435,25 @@ export async function generateInvoicePdf(invoice: InvoicePdfInput): Promise<Uint
   invoice.lineItems.forEach((li, i) => {
     const label = li.quantity === 1 ? li.description : `${li.description} (${li.quantity} × ${money(li.unitPrice)})`;
     const lines = wrapText(label, font, 10, cols[0].width);
-    const height = lines.length * 13 + 7;
+    const upcomingLine = !isVoid && balances[i].due > 0 && lineDueDay(li, invoice) > upcomingAfter(invoice, today);
+    // Room under the amount for "Due <date>" on a line not due yet.
+    const height = Math.max(lines.length * 13 + 7, upcomingLine ? 26 : 0);
     if (cursor.ensure(height)) drawHeader();
     lines.forEach((line, n) => cursor.page.drawText(line, { x: cols[0].x, y: cursor.y - n * 13, size: 10, font }));
     const b = balances[i];
     drawFitted(cursor.page, money(b.amount), { x: cols[1].x, y: cursor.y, size: 10, font, maxWidth: cols[1].width });
     drawFitted(cursor.page, isVoid ? "—" : money(b.due), { x: cols[2].x, y: cursor.y, size: 10, font: boldFont, maxWidth: cols[2].width });
+    if (upcomingLine) {
+      // Not due yet (a retainer dated ahead): say when.
+      drawFitted(cursor.page, `Due ${formatCalendarDate(new Date(lineDueDay(li, invoice)))}`, {
+        x: cols[2].x,
+        y: cursor.y - 11,
+        size: 7.5,
+        font,
+        maxWidth: cols[2].width,
+        color: rgb(0.15, 0.35, 0.65),
+      });
+    }
     drawFitted(cursor.page, money(b.paid), { x: cols[3].x, y: cursor.y, size: 10, font, maxWidth: cols[3].width });
     cursor.y -= height;
   });
@@ -455,7 +480,12 @@ export async function generateInvoicePdf(invoice: InvoicePdfInput): Promise<Uint
   if (invoice.taxAmount) totalRow("Tax", money(invoice.taxAmount), false);
   totalRow("Total", money(total), false);
   totalRow("Amount paid", money(paid), false);
-  totalRow("Total amount due", isVoid ? "VOID" : money(balance), true);
+  if (!isVoid && split.upcoming > 0) {
+    totalRow("Upcoming (not yet due)", money(split.upcoming), false);
+    totalRow("Total amount due now", money(split.dueNow), true);
+  } else {
+    totalRow("Total amount due", isVoid ? "VOID" : money(balance), true);
+  }
   cursor.y -= 14;
 
   // Payment status
@@ -466,6 +496,8 @@ export async function generateInvoicePdf(invoice: InvoicePdfInput): Promise<Uint
     statusLine = `Partially paid: ${money(paid)} of ${money(total)} received — ${money(balance)} remaining`;
   } else if (isVoid) {
     statusLine = "Void";
+  } else if (split.upcoming > 0) {
+    statusLine = `Amount due now: ${money(split.dueNow)} — ${money(split.upcoming)} upcoming`;
   } else {
     statusLine = `Amount due: ${money(balance)}`;
   }
@@ -483,11 +515,11 @@ export async function generateInvoicePdf(invoice: InvoicePdfInput): Promise<Uint
   // the whole balance and not just this invoice's.
   if (invoice.toBePaid?.length) {
     const tbp = [
-      { label: "Invoice", x: MARGIN, width: 130 },
-      { label: "Issued", x: MARGIN + 136, width: 80 },
-      { label: "Due", x: MARGIN + 222, width: 110 },
-      { label: "Total", x: MARGIN + 338, width: 76, right: true },
-      { label: "Balance", x: MARGIN + 420, width: right - MARGIN - 420, right: true },
+      { label: "Invoice", x: MARGIN, width: 150 },
+      { label: "Issued", x: MARGIN + 156, width: 90 },
+      { label: "Due", x: MARGIN + 252, width: 90 },
+      { label: "Status", x: MARGIN + 348, width: 70 },
+      { label: "Amount", x: MARGIN + 420, width: right - MARGIN - 420, right: true },
     ];
     const drawTbpHeader = () => {
       for (const col of tbp) {
@@ -508,12 +540,13 @@ export async function generateInvoicePdf(invoice: InvoicePdfInput): Promise<Uint
       // The last row keeps the total with it.
       if (cursor.ensure(n === invoice.toBePaid.length - 1 ? 50 : 16)) drawTbpHeader();
       const f = row.current ? boldFont : font;
-      const late = isPastDue(row);
+      const status = toBePaidStatus(row);
+      const late = status === "Overdue";
       const cells = [
         row.current ? `${row.number} (this invoice)` : row.number,
         formatCalendarDate(row.issueDate),
-        row.dueDate ? `${formatCalendarDate(row.dueDate)}${late ? " - Overdue" : ""}` : "Upon receipt",
-        money(row.total),
+        row.dueDate ? formatCalendarDate(row.dueDate) : "Upon receipt",
+        status,
         money(row.balance),
       ];
       tbp.forEach((col, i) =>
@@ -523,14 +556,14 @@ export async function generateInvoicePdf(invoice: InvoicePdfInput): Promise<Uint
           size: 9,
           font: f,
           maxWidth: col.width,
-          color: i === 2 && late ? rgb(0.7, 0.15, 0.12) : undefined,
+          color: (i === 2 || i === 3) && late ? rgb(0.7, 0.15, 0.12) : i === 3 && status === "Upcoming" ? rgb(0.15, 0.35, 0.65) : undefined,
         })
       );
       cursor.y -= 15;
     }
     cursor.ensure(24);
     cursor.page.drawLine({ start: { x: tbp[3].x, y: cursor.y + 10 }, end: { x: right, y: cursor.y + 10 }, thickness: 0.5, color: rgb(0.8, 0.8, 0.8) });
-    cursor.page.drawText("Total to be paid", { x: tbp[3].x - 40, y: cursor.y - 4, size: 11, font: boldFont });
+    cursor.page.drawText("Total to be paid", { x: tbp[3].x - 20, y: cursor.y - 4, size: 11, font: boldFont });
     const owed = invoice.toBePaid.reduce((sum, r) => sum + r.balance, 0);
     drawFitted(cursor.page, money(owed), { right, y: cursor.y - 4, size: 11, font: boldFont, maxWidth: tbp[4].width });
     cursor.y -= 34;

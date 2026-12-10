@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { InvoiceLineItemsEditor, emptyLineItem, type LineItem } from "./invoice-line-items-editor";
+import { InvoiceLineItemsEditor, emptyLineItem, todayDateInput, type LineItem } from "./invoice-line-items-editor";
+import { dueNowAndUpcoming, formatCalendarDate, dayToDate } from "@/lib/invoice-format";
 import { formatMoney } from "@/lib/money";
 
 function toDateInputValue(date: Date | null) {
@@ -31,6 +32,7 @@ export function ManualInvoiceEditor({
   periodEnd,
   lineItems,
   amountPaid = 0,
+  payments = [],
   isCareRecipientInvoice = false,
 }: {
   invoiceId: string;
@@ -43,6 +45,8 @@ export function ManualInvoiceEditor({
   lineItems: LineItem[];
   /** Already paid on this invoice — the balance shown is the total less this. */
   amountPaid?: number;
+  /** Recorded payments, so each line's paid/due matches the PDF. */
+  payments?: { amount: number; lineItemId: string | null }[];
   /** Shows the Service period fields — see Invoice.periodStart in
    * prisma/schema.prisma. */
   isCareRecipientInvoice?: boolean;
@@ -58,6 +62,20 @@ export function ManualInvoiceEditor({
   const [items, setItems] = useState<LineItem[]>(lineItems.length ? lineItems : [emptyLineItem()]);
 
   const subtotal = items.reduce((sum, li) => sum + li.quantity * li.unitPrice, 0);
+  // A line dated after the due date (next month's retainer) is upcoming, not
+  // owed now — same split as the PDF and the Upcoming payments view.
+  const split = dueNowAndUpcoming(
+    {
+      status: "SENT",
+      total: subtotal,
+      amountPaid,
+      issueDate: issueDateValue || todayDateInput(),
+      dueDate: dueDateValue || null,
+      lineItems: items.map((li) => ({ ...li, lineDate: li.lineDate || null })),
+      payments,
+    },
+    todayDateInput()
+  );
 
   function handleSave() {
     const cleanItems = items.filter((li) => li.description.trim().length > 0);
@@ -94,6 +112,11 @@ export function ManualInvoiceEditor({
         amountOnly={!isCareRecipientInvoice}
         showDate={!isCareRecipientInvoice}
       />
+      {!isCareRecipientInvoice && (
+        <p className="text-xs text-muted-foreground">
+          A line dated after the due date (e.g. next month&apos;s retainer) is an upcoming payment, due on its own date.
+        </p>
+      )}
 
       <div className="grid sm:grid-cols-2 gap-4">
         <div className="space-y-1">
@@ -155,9 +178,17 @@ export function ManualInvoiceEditor({
             <span className="tabular-nums">{formatMoney(amountPaid)}</span>
           </div>
         )}
+        {split.upcoming > 0 && (
+          <div className="flex items-center justify-between">
+            <span className="text-muted-foreground">
+              Upcoming (not yet due){split.nextUpcomingDay && <> · next {formatCalendarDate(dayToDate(split.nextUpcomingDay))}</>}
+            </span>
+            <span className="tabular-nums">{formatMoney(split.upcoming)}</span>
+          </div>
+        )}
         <div className="flex items-center justify-between font-medium">
-          <span>Total amount due</span>
-          <span className="tabular-nums">{formatMoney(Math.max(0, subtotal - amountPaid))}</span>
+          <span>{split.upcoming > 0 ? "Total amount due now" : "Total amount due"}</span>
+          <span className="tabular-nums">{formatMoney(split.upcoming > 0 ? split.dueNow : Math.max(0, subtotal - amountPaid))}</span>
         </div>
       </div>
 

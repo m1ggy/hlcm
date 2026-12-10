@@ -30,6 +30,8 @@ export async function loadToBePaid(invoice: {
       amountPaid: true,
       issueDate: true,
       dueDate: true,
+      lineItems: { select: { id: true, quantity: true, unitPrice: true, lineDate: true }, orderBy: { sortOrder: "asc" } },
+      payments: { select: { amount: true, lineItemId: true } },
     },
     take: 100,
   });

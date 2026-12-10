@@ -159,6 +159,105 @@ export function dueBucket(dueDate: Date | string | null, today: string): DueBuck
   return "later";
 }
 
+// ---- Installments: when each part of an invoice is due -------------------
+//
+// A running invoice grows a line at a time — often next month's retainer is
+// added ahead of time, dated the 1st of that month. A line dated after the
+// invoice's own due date is due on its own date (an upcoming payment), not
+// right away; every other line is due on the invoice's due date (or, with
+// none, its issue date) — exactly as before.
+
+type InstallmentLine = { id?: string; quantity: number; unitPrice: number; lineDate?: Date | string | null };
+export type InstallmentInvoice = {
+  status: string;
+  total: number | null;
+  amountPaid: number | null;
+  issueDate: Date | string;
+  dueDate: Date | string | null;
+  lineItems?: InstallmentLine[];
+  payments?: { amount: number; lineItemId: string | null }[];
+};
+
+/** Part of an invoice's open balance and the day ("YYYY-MM-DD") it's due. */
+export type Installment = { day: string; amount: number };
+
+/** The invoice's open balance split by due day, earliest first. Nothing for a
+ * draft, paid or void invoice. */
+export function invoiceInstallments(invoice: InstallmentInvoice): Installment[] {
+  const open = outstandingBalance(invoice);
+  if (open <= 0) return [];
+  const baseDay = calendarDay(invoice.dueDate ?? invoice.issueDate);
+  const lines = invoice.lineItems ?? [];
+  const byDay = new Map<string, number>();
+  let assigned = 0;
+  if (lines.length > 0) {
+    const balances = lineBalances(lines, invoice.amountPaid, invoice.payments ?? []);
+    lines.forEach((line, i) => {
+      const due = balances[i].due;
+      if (due <= 0) return;
+      const lineDay = line.lineDate ? calendarDay(line.lineDate) : null;
+      const day = lineDay && lineDay > baseDay ? lineDay : baseDay;
+      byDay.set(day, (byDay.get(day) ?? 0) + due);
+      assigned += due;
+    });
+  }
+  // Anything the lines don't explain (tax, a Stripe total) is due on the
+  // invoice's own date.
+  const rest = cents(open - assigned);
+  if (rest > 0) byDay.set(baseDay, (byDay.get(baseDay) ?? 0) + rest);
+  // Never more than what's actually owed (overpaid lines, rounding).
+  let left = open;
+  return [...byDay.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([day, amount]) => {
+      const take = cents(Math.min(amount, left));
+      left = cents(left - take);
+      return { day, amount: take };
+    })
+    .filter((i) => i.amount > 0);
+}
+
+/**
+ * This bill vs. upcoming payments. "Due now" is everything due by the
+ * invoice's own due date (or today, once later lines' dates have come);
+ * "upcoming" is what's dated after both — retainers added ahead of time.
+ */
+export function dueNowAndUpcoming(invoice: InstallmentInvoice, today: string) {
+  const installments = invoice.status === "VOID" ? [] : invoiceInstallments(invoice);
+  const cutoff = upcomingAfter(invoice, today);
+  const now = installments.filter((i) => i.day <= cutoff);
+  const later = installments.filter((i) => i.day > cutoff);
+  return {
+    dueNow: cents(now.reduce((sum, i) => sum + i.amount, 0)),
+    upcoming: cents(later.reduce((sum, i) => sum + i.amount, 0)),
+    nextUpcomingDay: later[0]?.day ?? null,
+    /** The earliest unpaid due day, if it has passed. */
+    overdueSince: installments[0] && installments[0].day < today ? installments[0].day : null,
+  };
+}
+
+/** A line due after this day ("YYYY-MM-DD") is upcoming: the later of the
+ * invoice's due date and today. */
+export function upcomingAfter(invoice: { issueDate: Date | string; dueDate: Date | string | null }, today: string): string {
+  const baseDay = calendarDay(invoice.dueDate ?? invoice.issueDate);
+  return baseDay > today ? baseDay : today;
+}
+
+/** The day a line is due, "YYYY-MM-DD" — see invoiceInstallments. */
+export function lineDueDay(
+  line: { lineDate?: Date | string | null },
+  invoice: { issueDate: Date | string; dueDate: Date | string | null }
+): string {
+  const baseDay = calendarDay(invoice.dueDate ?? invoice.issueDate);
+  const lineDay = line.lineDate ? calendarDay(line.lineDate) : null;
+  return lineDay && lineDay > baseDay ? lineDay : baseDay;
+}
+
+/** A "YYYY-MM-DD" day as the UTC-midnight Date the rest of the code uses. */
+export function dayToDate(day: string): Date {
+  return new Date(`${day}T00:00:00.000Z`);
+}
+
 /** One row of the PDF's "To be paid" section — see toBePaidRows. */
 export type ToBePaidRow = {
   number: string;
@@ -168,40 +267,37 @@ export type ToBePaidRow = {
   balance: number;
   /** The invoice the PDF is for. */
   current: boolean;
+  /** Dated after its invoice's due date: a retainer added ahead of time. */
+  upcoming?: boolean;
 };
 
 /**
- * The client's open invoices for an invoice PDF's "To be paid" section,
- * earliest due first (no due date last). Empty when nothing besides the
- * invoice itself is open — the section would only repeat its own total.
+ * The client's open invoices for an invoice PDF's "To be paid" section, one
+ * row per installment (a retainer added ahead of time gets its own row on
+ * its own date), earliest due first. Empty when there's only one row — the
+ * section would just repeat this invoice's total.
  */
 export function toBePaidRows(
   currentId: string,
-  invoices: {
+  invoices: (InstallmentInvoice & {
     id: string;
     seq: number;
     stripeInvoiceNumber: string | null;
     invoiceNumber: string | null;
-    status: string;
-    total: number | null;
-    amountPaid: number | null;
     issueDate: Date;
-    dueDate: Date | null;
-  }[]
+  })[]
 ): ToBePaidRow[] {
-  const open = invoices
-    .map((i) => ({ invoice: i, balance: outstandingBalance(i) }))
-    .filter((r) => r.balance > 0);
-  if (!open.some((r) => r.invoice.id !== currentId)) return [];
-  const key = (d: Date | null) => (d ? d.getTime() : Number.MAX_SAFE_INTEGER);
-  return open
-    .sort((a, b) => key(a.invoice.dueDate) - key(b.invoice.dueDate) || a.invoice.issueDate.getTime() - b.invoice.issueDate.getTime())
-    .map(({ invoice, balance }) => ({
+  const rows = invoices.flatMap((invoice) =>
+    invoiceInstallments(invoice).map((inst) => ({
       number: displayInvoiceNumber(invoice),
       issueDate: invoice.issueDate,
-      dueDate: invoice.dueDate,
+      dueDate: dayToDate(inst.day),
       total: invoice.total ?? 0,
-      balance,
+      balance: inst.amount,
       current: invoice.id === currentId,
-    }));
+      upcoming: inst.day > calendarDay(invoice.dueDate ?? invoice.issueDate),
+    }))
+  );
+  if (rows.length < 2) return [];
+  return rows.sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime() || a.issueDate.getTime() - b.issueDate.getTime());
 }

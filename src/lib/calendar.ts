@@ -1,7 +1,7 @@
 import { db } from "@/lib/db";
 import { applicationVisibilityFilter, canAccessInvoices, isManagement } from "@/lib/rbac";
 import { dayRangeToInstants, effectiveTimezone, toDateInputValue, zonedInputToISOString } from "@/lib/time-entries";
-import { displayInvoiceNumber } from "@/lib/invoice-format";
+import { displayInvoiceNumber, invoiceInstallments } from "@/lib/invoice-format";
 import { formatMoney } from "@/lib/money";
 import { taskWhere, workScope } from "@/lib/work";
 import { addDays, daysBetween, weekday } from "@/lib/calendar-dates";
@@ -396,8 +396,10 @@ async function visitShifts(actor: CalendarActor, who: string | null, fromDay: st
 }
 
 async function invoices(from: Date, to: Date, today: string): Promise<CalendarItem[]> {
+  // Every open invoice, then one entry per installment in range: a retainer
+  // added ahead of time sits on its own date, not the invoice's.
   const rows = await db.invoice.findMany({
-    where: { dueDate: { gte: from, lt: to }, status: { in: ["SENT", "PARTIALLY_PAID", "OVERDUE"] } },
+    where: { status: { in: ["SENT", "PARTIALLY_PAID", "OVERDUE"] } },
     select: {
       id: true,
       seq: true,
@@ -406,31 +408,39 @@ async function invoices(from: Date, to: Date, today: string): Promise<CalendarIt
       status: true,
       total: true,
       amountPaid: true,
+      issueDate: true,
       dueDate: true,
       client: { select: { name: true, businessName: true } },
+      lineItems: { select: { id: true, quantity: true, unitPrice: true, lineDate: true }, orderBy: { sortOrder: "asc" } },
+      payments: { select: { amount: true, lineItemId: true } },
     },
-    take: 500,
+    take: 1000,
   });
-  return rows.map((i) => {
-    const owed = Math.max(0, (i.total ?? 0) - (i.amountPaid ?? 0));
-    const overdue = dayOf(i.dueDate!) < today;
-    return {
-      id: `invoice:${i.id}`,
-      layer: "invoices",
-      // "$1,200.00 · Sunrise Home Care": how much is still owed, and by whom.
-      title: `${overdue ? "Overdue: " : ""}${formatMoney(owed)} · ${i.client.businessName ?? i.client.name}`,
-      context: `Invoice ${displayInvoiceNumber(i)}`,
-      allDay: true,
-      start: dayOf(i.dueDate!),
-      end: null,
-      href: `/invoices/${i.id}`,
-      joinUrl: null,
-      people: [],
-      status: overdue ? "Overdue" : i.status === "PARTIALLY_PAID" ? "Partially paid" : "Sent",
-      done: false,
-      editable: false,
-    };
-  });
+  const fromDay = dayOf(from);
+  const toDay = dayOf(to); // exclusive
+  return rows.flatMap((i) =>
+    invoiceInstallments(i)
+      .filter((inst) => inst.day >= fromDay && inst.day < toDay)
+      .map((inst) => {
+        const overdue = inst.day < today;
+        return {
+          id: `invoice:${i.id}:${inst.day}`,
+          layer: "invoices" as const,
+          // "$1,200.00 · Sunrise Home Care": how much is due that day, and by whom.
+          title: `${overdue ? "Overdue: " : ""}${formatMoney(inst.amount)} · ${i.client.businessName ?? i.client.name}`,
+          context: `Invoice ${displayInvoiceNumber(i)}`,
+          allDay: true,
+          start: inst.day,
+          end: null,
+          href: `/invoices/${i.id}`,
+          joinUrl: null,
+          people: [],
+          status: overdue ? "Overdue" : inst.day > today ? "Upcoming" : i.status === "PARTIALLY_PAID" ? "Partially paid" : "Due",
+          done: false,
+          editable: false,
+        };
+      })
+  );
 }
 
 /** People a manager can pick in the person filter: the team side, plus caregivers when visits are on. */

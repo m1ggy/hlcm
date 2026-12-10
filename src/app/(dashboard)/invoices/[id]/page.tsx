@@ -165,6 +165,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                   periodEnd={invoice.periodEnd}
                   lineItems={invoice.lineItems}
                   amountPaid={invoice.amountPaid ?? 0}
+                  payments={invoice.payments}
                   isCareRecipientInvoice={!!invoice.careRecipient}
                 />
               ) : (

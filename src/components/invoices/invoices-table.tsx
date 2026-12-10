@@ -8,9 +8,11 @@ import {
   DUE_BUCKET_LABELS,
   daysUntilDue,
   displayInvoiceNumber,
+  dayToDate,
   dueBucket,
   dueInLabel,
   formatCalendarDate,
+  invoiceInstallments,
   outstandingBalance,
   type DueBucket,
 } from "@/lib/invoice-format";
@@ -36,7 +38,12 @@ type InvoiceRow = {
   status: string;
   total: number | null;
   amountPaid: number | null;
+  issueDate: Date;
   dueDate: Date | null;
+  // For when each part is due (see invoiceInstallments): a retainer dated
+  // next month is an upcoming payment, not part of what's owed now.
+  lineItems: { id: string; quantity: number; unitPrice: number; lineDate: Date | null }[];
+  payments: { amount: number; lineItemId: string | null }[];
   editedAfterSendAt: Date | null;
   importedAt: Date | null;
   client: {
@@ -518,14 +525,16 @@ function UpcomingPayments({ invoices, onOpen }: { invoices: InvoiceRow[]; onOpen
   const today = useToday();
   if (!today) return null;
 
+  // One row per installment: a running invoice with next month's retainer
+  // already on it shows that part on its own date, in its own section.
   const open = invoices
-    .map((invoice) => ({ invoice, balance: outstandingBalance(invoice), bucket: dueBucket(invoice.dueDate, today) }))
-    .filter((r) => r.balance > 0)
-    .sort((a, b) => {
-      const da = a.invoice.dueDate?.getTime() ?? Number.MAX_SAFE_INTEGER;
-      const db = b.invoice.dueDate?.getTime() ?? Number.MAX_SAFE_INTEGER;
-      return da - db;
-    });
+    .flatMap((invoice) =>
+      invoiceInstallments(invoice).map((inst) => {
+        const dueDate = dayToDate(inst.day);
+        return { key: `${invoice.id}:${inst.day}`, invoice, dueDate, balance: inst.amount, bucket: dueBucket(dueDate, today) };
+      })
+    )
+    .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime());
   const sections = DUE_BUCKETS.map((bucket) => {
     const rows = open.filter((r) => r.bucket === bucket);
     return { bucket, rows, total: rows.reduce((sum, r) => sum + r.balance, 0) };
@@ -551,7 +560,7 @@ function UpcomingPayments({ invoices, onOpen }: { invoices: InvoiceRow[]; onOpen
               {formatMoney(sum(card.buckets))}
             </div>
             <div className="text-xs text-muted-foreground tabular-nums">
-              {count(card.buckets)} {count(card.buckets) === 1 ? "invoice" : "invoices"}
+              {count(card.buckets)} {count(card.buckets) === 1 ? "payment" : "payments"}
             </div>
           </div>
         ))}
@@ -581,14 +590,12 @@ function UpcomingPayments({ invoices, onOpen }: { invoices: InvoiceRow[]; onOpen
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {section.rows.map(({ invoice, balance }) => {
-                    const days = invoice.dueDate ? daysUntilDue(invoice.dueDate, today) : null;
+                  {section.rows.map(({ key, invoice, dueDate, balance }) => {
+                    const days = daysUntilDue(dueDate, today);
                     return (
-                      <TableRow key={invoice.id} className="cursor-pointer" onClick={() => onOpen(invoice.id)}>
-                        <TableCell className="tabular-nums">{invoice.dueDate ? formatCalendarDate(invoice.dueDate) : "—"}</TableCell>
-                        <TableCell className={days != null && days < 0 ? "text-destructive" : "text-muted-foreground"}>
-                          {days != null ? dueInLabel(days) : "—"}
-                        </TableCell>
+                      <TableRow key={key} className="cursor-pointer" onClick={() => onOpen(invoice.id)}>
+                        <TableCell className="tabular-nums">{formatCalendarDate(dueDate)}</TableCell>
+                        <TableCell className={days < 0 ? "text-destructive" : "text-muted-foreground"}>{dueInLabel(days)}</TableCell>
                         <TableCell className="font-medium tabular-nums">{displayInvoiceNumber(invoice)}</TableCell>
                         <TableCell>
                           {clientLabel(invoice.client)}
@@ -597,7 +604,7 @@ function UpcomingPayments({ invoices, onOpen }: { invoices: InvoiceRow[]; onOpen
                           )}
                         </TableCell>
                         <TableCell>
-                          <InvoiceStatusBadge status={days != null && days < 0 ? "OVERDUE" : invoice.status} />
+                          <InvoiceStatusBadge status={days < 0 ? "OVERDUE" : invoice.status} />
                         </TableCell>
                         <TableCell className="text-right tabular-nums">{invoice.total != null ? formatMoney(invoice.total) : "—"}</TableCell>
                         <TableCell className="text-right font-medium tabular-nums">{formatMoney(balance)}</TableCell>
