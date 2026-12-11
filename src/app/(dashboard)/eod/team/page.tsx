@@ -143,7 +143,7 @@ export default async function EodTeamPage({ searchParams }: { searchParams: Prom
           <ProgressTable rows={progressRows} day={day} timeZone={zone} />
           <p className="text-xs text-muted-foreground">
             Counted from task activity in CTK and every client workspace. <b>No progress</b>: expected to report but nothing completed, moved or
-            updated today. <b>Repeated</b>: lines also on their previous report with no status change; <b>stuck</b> once that&apos;s 3 reports in a row. Rows needing a look are shaded and listed first.
+            updated today. <b>Repeated</b>: lines also on their previous report with no status change; <b>stuck</b>{" "}once that&apos;s 3 reports in a row. Rows needing a look are shaded and listed first.
             Click a name for their day.
           </p>
         </div>
