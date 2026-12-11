@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ListChecks } from "lucide-react";
 import { addChecklistAction, addChecklistOptionsAction } from "@/lib/actions/service-checklists";
+import { assignStaff } from "@/lib/actions/workspaces";
 import { unexpectedErrorMessage } from "@/lib/action-result";
 import { groupBySection } from "@/lib/checklist-outline";
 import { Button } from "@/components/ui/button";
@@ -14,11 +15,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 
 type Options = {
   assignedHere: boolean;
+  me: string;
   templates: { id: string; name: string; description: string | null; items: { id: string; section: string | null; title: string; dueOffsetDays: number | null }[] }[];
   team: { id: string; name: string }[];
+  /** Our people not assigned here yet: added from the dialog as staff. */
+  others: { id: string; name: string }[];
 };
 
 /**
@@ -38,6 +43,7 @@ export function AddChecklistDialog({ orgId, workspaceName }: { orgId: string; wo
   const [startDate, setStartDate] = useState("");
   const [name, setName] = useState("");
   const [isPending, startTransition] = useTransition();
+  const [adding, startAdding] = useTransition();
 
   useEffect(() => {
     if (!open) return;
@@ -67,6 +73,31 @@ export function AddChecklistDialog({ orgId, workspaceName }: { orgId: string; wo
     if (on) next.add(id);
     else next.delete(id);
     return next;
+  }
+
+  /** Assigns one of our people to the workspace as staff, then ticks them here. */
+  function addPerson(id: string) {
+    const person = options?.others.find((p) => p.id === id);
+    if (!person) return;
+    startAdding(async () => {
+      try {
+        const r = await assignStaff({ orgId, homeUserId: id, role: "STAFF", canAssign: false });
+        if (!r.ok) return void toast.error(r.error);
+        setOptions((o) =>
+          o && {
+            ...o,
+            assignedHere: o.assignedHere || id === o.me,
+            team: [...o.team, person].sort((a, b) => a.name.localeCompare(b.name)),
+            others: o.others.filter((p) => p.id !== id),
+          }
+        );
+        setPeople((s) => toggle(s, id, true));
+        toast.success(`${person.name} added to ${workspaceName}`);
+        router.refresh();
+      } catch (error) {
+        toast.error(unexpectedErrorMessage(error, "Couldn't add them"));
+      }
+    });
   }
 
   function submit() {
@@ -119,9 +150,14 @@ export function AddChecklistDialog({ orgId, workspaceName }: { orgId: string; wo
         ) : (
           <div className="space-y-5">
             {!options.assignedHere && (
-              <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
-                You aren&apos;t assigned to {workspaceName}. The checklist is added as you there, so assign yourself first (Assign staff).
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+                <span>You aren&apos;t assigned to {workspaceName}. The checklist is added as you there.</span>
+                {options.others.some((p) => p.id === options.me) && (
+                  <Button size="sm" variant="outline" disabled={adding} onClick={() => addPerson(options.me)}>
+                    Assign me
+                  </Button>
+                )}
+              </div>
             )}
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
@@ -170,7 +206,21 @@ export function AddChecklistDialog({ orgId, workspaceName }: { orgId: string; wo
                   ))}
                 </div>
               )}
-              <p className="text-xs text-muted-foreground">Change who does each item later, on the checklist.</p>
+              {options.others.length > 0 && (
+                <SearchableSelect
+                  key={options.others.length}
+                  items={Object.fromEntries(options.others.map((p) => [p.id, p.name]))}
+                  value={null}
+                  onValueChange={(id) => id && addPerson(id)}
+                  disabled={adding}
+                  size="sm"
+                  className="mt-1 w-full sm:w-72"
+                  placeholder={adding ? "Adding…" : `Add someone to ${workspaceName}…`}
+                  searchPlaceholder="Search the team…"
+                  emptyText="Nobody else to add."
+                />
+              )}
+              <p className="text-xs text-muted-foreground">People you add join {workspaceName} as staff. Change who does each item later, on the checklist.</p>
             </div>
 
             {template && (

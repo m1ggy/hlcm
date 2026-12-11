@@ -14,6 +14,7 @@ import {
   getWorkspaceChecklist,
   listChecklistTemplates,
   listWorkspaceChecklists,
+  removeWorkspaceChecklist,
   updateChecklistTemplate,
 } from "@/lib/service-checklists";
 import { notificationPath } from "@/lib/notifications";
@@ -248,5 +249,38 @@ describe("adding a checklist to a client workspace", () => {
     expect(row).toMatchObject({ status: "DONE", completedBy: "Val VA", section: "Policies & procedures (Rule 115)", assignees: [{ name: "Val VA" }] });
     expect(row.completedDay).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     await expect(inHome(() => getWorkspaceChecklist({ userId: sam, orgId: HOME.id, role: "STAFF" }, CLIENT.slug, projectId))).rejects.toThrow(/Only managers/);
+  });
+});
+
+describe("removing a checklist", () => {
+  it("removes one nobody has started, and refuses once someone has", async () => {
+    const c = tenantDb(CLIENT.id);
+    const fresh = await inHome(async () => {
+      const t = await createChecklistTemplate({ userId: ada, role: "ADMIN" }, { name: "Removable", outline: "A\nB" });
+      return addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id, assigneeHomeUserIds: [val] });
+    });
+    const started = await inHome(async () => {
+      const t = await createChecklistTemplate({ userId: ada, role: "ADMIN" }, { name: "Begun", outline: "C\nD" });
+      return addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id });
+    });
+    const first = await c.workTask.findFirstOrThrow({ where: { projectId: started.project.id } });
+    await inClient(() => updateTask(valActor, first.id, { status: "IN_PROGRESS" }));
+
+    const list = await inHome(() => listWorkspaceChecklists(asMo(), CLIENT.id));
+    expect(list.checklists.find((x) => x.id === fresh.project.id)?.removable).toBe(true);
+    expect(list.checklists.find((x) => x.id === started.project.id)?.removable).toBe(false);
+
+    await expect(inHome(() => removeWorkspaceChecklist({ userId: sam, orgId: HOME.id, role: "STAFF" }, CLIENT.id, fresh.project.id))).rejects.toThrow(/Only managers/);
+    await expect(inHome(() => removeWorkspaceChecklist(asMo(), CLIENT.id, started.project.id))).rejects.toThrow(/Work has started/);
+
+    // Val is told about the fresh one's items (the action sends it); the notice goes with it.
+    const [notice] = fresh.notifications;
+    await inClient(() => c.notification.create({ data: { userId: notice.userId, type: notice.type, message: notice.message, entityType: notice.entityType, entityId: notice.entityId } }));
+    await inHome(() => removeWorkspaceChecklist(by(), CLIENT.id, fresh.project.id));
+    expect(await c.workProject.count({ where: { id: fresh.project.id } })).toBe(0);
+    expect(await c.workTask.count({ where: { projectId: fresh.project.id } })).toBe(0);
+    expect(await c.notification.count({ where: { message: { contains: '"Removable"' } } })).toBe(0);
+    expect(await tenantDb(HOME.id).auditLog.count({ where: { entityId: fresh.project.id, action: "remove_checklist" } })).toBe(1);
+    expect(await c.workProject.count({ where: { id: started.project.id } })).toBe(1);
   });
 });

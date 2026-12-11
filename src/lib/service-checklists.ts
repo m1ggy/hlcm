@@ -310,6 +310,59 @@ export async function addChecklistToWorkspace(actor: AssignmentActor, input: Add
   return { project: { id: result.project.id, name: projectName }, org, creatorId, notifications, itemCount: items.length };
 }
 
+// ---- Removing a checklist that hasn't started -------------------------------
+
+/**
+ * Whether anyone has started on a checklist: a task moved off To do, or any
+ * update, comment, file or time on its tasks. Until then it can be removed
+ * (added by mistake, or the wrong one); after, it stays.
+ */
+async function checklistStarted(orgId: string, projectId: string) {
+  const t = tenantDb(orgId);
+  const onTasks = { task: { projectId } };
+  const [moved, comments, files, time, activity] = await Promise.all([
+    t.workTask.count({ where: { projectId, status: { not: "TODO" } } }),
+    t.workTaskComment.count({ where: onTasks }),
+    t.fileAsset.count({ where: { workTask: { projectId } } }),
+    t.taskTimeEntry.count({ where: { workTask: { projectId } } }),
+    t.workTaskActivity.count({ where: { projectId, kind: { in: ["STATUS_CHANGED", "COMMENTED", "FILE_ADDED", "REPORTED", "APPROVED"] } } }),
+  ]);
+  return moved + comments + files + time + activity > 0;
+}
+
+/**
+ * Removes a checklist from a client workspace, with all its tasks, while
+ * nobody has started on it. Managers and that workspace's account managers.
+ */
+export async function removeWorkspaceChecklist(actor: AssignmentActor, orgId: string, projectId: string) {
+  const { org, myLinkedUserId } = await checklistAccess(actor, orgId);
+  const t = tenantDb(org.id);
+  const project = await t.workProject.findFirst({ where: { id: projectId, checklistName: { not: null } }, select: { id: true, name: true, checklistName: true } });
+  if (!project) throw new UserFacingError("That checklist wasn't found");
+  if (await checklistStarted(org.id, project.id)) {
+    throw new UserFacingError("Work has started on this checklist, so it can't be removed. Set it to On hold or Done instead.");
+  }
+  const taskIds = (await t.workTask.findMany({ where: { projectId: project.id }, select: { id: true } })).map((x) => x.id);
+  await runAsTenant(org, async () => {
+    await db.$transaction(async (tx) => {
+      // The "you were assigned" notices point at its tasks.
+      await tx.notification.deleteMany({ where: { entityType: "WorkTask", entityId: { in: taskIds } } });
+      await tx.workProject.delete({ where: { id: project.id } });
+    });
+    if (myLinkedUserId) {
+      await recordAudit({ entityType: "WorkProject", entityId: project.id, action: "remove_checklist", actorId: myLinkedUserId, oldValue: { name: project.name, items: taskIds.length } });
+    }
+  });
+  await recordAudit({
+    entityType: "WorkspaceChecklist",
+    entityId: project.id,
+    action: "remove_checklist",
+    actorId: actor.userId,
+    oldValue: { workspace: org.name, name: project.name, checklist: project.checklistName, items: taskIds.length },
+  });
+  return { name: project.name };
+}
+
 // ---- Reading checklists from the managing company ---------------------------
 
 /** A completion instant as the workspace's calendar day. */
@@ -348,10 +401,11 @@ export async function listWorkspaceChecklists(actor: AssignmentActor, orgId: str
     orgTimeZone(org.slug),
   ]);
   const today = todayIn(timeZone);
+  const started = await Promise.all(projects.map((p) => checklistStarted(org.id, p.id)));
   return {
     org,
     canOpen: Boolean(myLinkedUserId),
-    checklists: projects.map((p) => {
+    checklists: projects.map((p, i) => {
       const last = p.tasks.filter((x) => x.status === "DONE" && x.completedAt).sort((a, b) => b.completedAt!.getTime() - a.completedAt!.getTime())[0];
       return {
         id: p.id,
@@ -361,6 +415,8 @@ export async function listWorkspaceChecklists(actor: AssignmentActor, orgId: str
         ...checklistProgress(p.tasks),
         overdue: p.tasks.filter((x) => isOverdue({ status: x.status as WorkTaskStatus, dueDate: x.dueDate }, today)).length,
         lastCompleted: last ? { day: dayIn(last.completedAt!, timeZone), by: last.completedBy?.name ?? null } : null,
+        /** Nobody has started on it, so it can still be removed. */
+        removable: !started[i],
       };
     }),
   };

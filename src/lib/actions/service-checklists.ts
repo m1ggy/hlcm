@@ -7,7 +7,7 @@ import { toActionResult } from "@/lib/action-result";
 import { notify } from "@/lib/notifications";
 import * as checklists from "@/lib/service-checklists";
 import type { TemplateItemInput } from "@/lib/service-checklists";
-import { checklistAccess, setWorkspaceClient, workspaceTeam } from "@/lib/workspace-assignments";
+import { checklistAccess, listAssignableStaff, setWorkspaceClient, workspaceTeam } from "@/lib/workspace-assignments";
 
 // Service checklists (docs/service-checklists-plan.md): the templates on
 // Admin → Service checklists, and "Add checklist" on Client workspaces.
@@ -56,17 +56,33 @@ export async function addStarterChecklistsAction() {
   });
 }
 
-/** What the "Add checklist" dialog needs for one workspace: templates with items, and the people assigned there. */
+/**
+ * What the "Add checklist" dialog needs for one workspace: templates with
+ * items, the people assigned there, and the rest of our people, who can be
+ * added to the workspace from the dialog (as staff).
+ */
 export async function addChecklistOptionsAction(orgId: string) {
   return toActionResult(async () => {
     const actor = await assignmentActor();
     const { myLinkedUserId } = await checklistAccess(actor, orgId);
-    const [templates, team] = await Promise.all([checklists.listChecklistTemplates(), workspaceTeam(orgId)]);
+    const [templates, team, staff] = await Promise.all([checklists.listChecklistTemplates(), workspaceTeam(orgId), listAssignableStaff(actor)]);
+    const onTeam = new Set(team.map((p) => p.homeUserId));
     return {
       assignedHere: Boolean(myLinkedUserId),
+      me: actor.userId,
       templates: templates.map((t) => ({ id: t.id, name: t.name, description: t.description, items: t.items })),
       team: team.map((p) => ({ id: p.homeUserId, name: p.name })),
+      others: staff.filter((u) => !onTeam.has(u.id)).map((u) => ({ id: u.id, name: u.name })),
     };
+  });
+}
+
+/** Removes a checklist from a client workspace while nobody has started on it. */
+export async function removeChecklistAction(orgId: string, projectId: string) {
+  return toActionResult(async () => {
+    const r = await checklists.removeWorkspaceChecklist(await assignmentActor(), orgId, projectId);
+    revalidatePath("/client-workspaces", "layout");
+    return r;
   });
 }
 

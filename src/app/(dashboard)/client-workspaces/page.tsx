@@ -17,6 +17,7 @@ import { db } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { LinkClientSelect } from "@/components/workspaces/link-client-select";
 import { WorkspaceListNav } from "@/components/workspaces/workspace-list-nav";
+import { RemoveChecklistButton } from "@/components/workspaces/remove-checklist-button";
 
 const formatDate = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 const formatDay = (day: string) =>
@@ -182,6 +183,7 @@ export default async function ClientWorkspacesPage({ searchParams }: { searchPar
                         <TableHead>Progress</TableHead>
                         <TableHead>Overdue</TableHead>
                         <TableHead>Last completed</TableHead>
+                        <TableHead />
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -210,6 +212,15 @@ export default async function ClientWorkspacesPage({ searchParams }: { searchPar
                           </TableCell>
                           <TableCell className="text-sm">
                             {c.lastCompleted ? `${formatDay(c.lastCompleted.day)}${c.lastCompleted.by ? ` · ${c.lastCompleted.by}` : ""}` : <span className="text-muted-foreground">Nothing yet</span>}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {c.removable ? (
+                              <RemoveChecklistButton orgId={selected.id} projectId={c.id} name={c.name} workspaceName={selected.name} />
+                            ) : (
+                              <span className="text-xs text-muted-foreground" title="Work has started, so it stays. Set it to On hold or Done instead.">
+                                Started
+                              </span>
+                            )}
                           </TableCell>
                         </TableRow>
                       ))}
