@@ -4,7 +4,7 @@ import { getOrgBySlug } from "@/lib/tenant";
 import { DEFAULT_TIMEZONE } from "@/lib/time-entries";
 import { recordAudit } from "@/lib/audit";
 import { UserFacingError } from "@/lib/user-facing-error";
-import { NO_MOVEMENT_WORKING_DAYS, addDays, checklistProgress, parseOutline, workingDaysBetween, type ChecklistRow, type OutlineItem } from "@/lib/checklist-outline";
+import { MAX_CHECKLIST_ITEMS, NO_MOVEMENT_WORKING_DAYS, addDays, checklistProgress, parseOutline, workingDaysBetween, type ChecklistRow, type OutlineItem } from "@/lib/checklist-outline";
 import { STARTER_CHECKLISTS } from "@/lib/checklist-starters";
 import { isOverdue, type WorkTaskStatus } from "@/lib/work";
 import {
@@ -53,6 +53,37 @@ function outlineItems(outline: string): OutlineItem[] {
   return items;
 }
 
+// The editor's form sends items as a list; the starter checklists and older
+// callers still send the text outline. Either becomes the same rows.
+const itemSchema = z.object({
+  section: z
+    .string()
+    .max(200, "Keep a section name under 200 characters")
+    .nullable()
+    .optional()
+    .transform((s) => (s?.trim() ? s.trim() : null)),
+  title: z.string().trim().min(1, "Every task needs a name").max(500, "Keep a task under 500 characters"),
+  description: z
+    .string()
+    .max(4000, "Keep a task's details under 4,000 characters")
+    .nullable()
+    .optional()
+    .transform((s) => (s?.trim() ? s.trim() : null)),
+  dueOffsetDays: z.number().int().min(0, "Due days can't be negative").max(999, "Due days go up to 999").nullable().optional().transform((n) => n ?? null),
+});
+const itemsSchema = z.array(itemSchema).max(MAX_CHECKLIST_ITEMS, `A checklist can have up to ${MAX_CHECKLIST_ITEMS} items`);
+
+function templateItems(input: { outline?: string; items?: unknown }): OutlineItem[] | null {
+  if (input.items !== undefined) {
+    const items = parse(itemsSchema, input.items);
+    if (items.length === 0) throw new UserFacingError("Add at least one task");
+    return items;
+  }
+  return input.outline !== undefined ? outlineItems(input.outline) : null;
+}
+
+export type TemplateItemInput = z.input<typeof itemSchema>;
+
 // ---- Templates (the managing company's workspace) -------------------------
 
 export async function listChecklistTemplates(opts: { includeInactive?: boolean } = {}) {
@@ -79,13 +110,14 @@ const templateSchema = z.object({
     .optional()
     .nullable()
     .transform((s) => (s?.trim() ? s.trim() : null)),
-  outline: z.string().max(100_000),
+  outline: z.string().max(100_000).optional(),
 });
 
-export async function createChecklistTemplate(actor: TemplateActor, input: z.input<typeof templateSchema>) {
+export async function createChecklistTemplate(actor: TemplateActor, input: z.input<typeof templateSchema> & { items?: TemplateItemInput[] }) {
   requireTemplateManager(actor);
   const data = parse(templateSchema, input);
-  const items = outlineItems(data.outline);
+  const items = templateItems(input);
+  if (!items) throw new UserFacingError("Add at least one task");
   const template = await db.$transaction(async (tx) => {
     const t = await tx.workChecklistTemplate.create({ data: { name: data.name, description: data.description, createdById: actor.userId } });
     await tx.workChecklistItemTemplate.createMany({ data: items.map((item, i) => ({ ...item, templateId: t.id, sortOrder: i + 1 })) });
@@ -98,13 +130,13 @@ export async function createChecklistTemplate(actor: TemplateActor, input: z.inp
 export async function updateChecklistTemplate(
   actor: TemplateActor,
   id: string,
-  input: { name?: string; description?: string | null; outline?: string; active?: boolean }
+  input: { name?: string; description?: string | null; outline?: string; items?: TemplateItemInput[]; active?: boolean }
 ) {
   requireTemplateManager(actor);
   const before = await db.workChecklistTemplate.findUnique({ where: { id }, include: { _count: { select: { items: true } } } });
   if (!before) throw new UserFacingError("That checklist doesn't exist");
   const data = parse(templateSchema.partial(), input);
-  const items = input.outline !== undefined ? outlineItems(input.outline) : null;
+  const items = templateItems(input);
   await db.$transaction(async (tx) => {
     await tx.workChecklistTemplate.update({
       where: { id },

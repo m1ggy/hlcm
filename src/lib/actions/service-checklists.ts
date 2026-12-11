@@ -6,6 +6,7 @@ import { requireSession } from "@/lib/rbac";
 import { toActionResult } from "@/lib/action-result";
 import { notify } from "@/lib/notifications";
 import * as checklists from "@/lib/service-checklists";
+import type { TemplateItemInput } from "@/lib/service-checklists";
 import { checklistAccess, setWorkspaceClient, workspaceTeam } from "@/lib/workspace-assignments";
 
 // Service checklists (docs/service-checklists-plan.md): the templates on
@@ -25,7 +26,7 @@ function refreshTemplates() {
   revalidatePath("/admin/service-checklists", "layout");
 }
 
-export async function createChecklistTemplateAction(input: { name: string; description?: string | null; outline: string }) {
+export async function createChecklistTemplateAction(input: { name: string; description?: string | null; outline?: string; items?: TemplateItemInput[] }) {
   return toActionResult(async () => {
     const t = await checklists.createChecklistTemplate(await templateActor(), input);
     refreshTemplates();
@@ -33,7 +34,7 @@ export async function createChecklistTemplateAction(input: { name: string; descr
   });
 }
 
-export async function updateChecklistTemplateAction(id: string, input: { name?: string; description?: string | null; outline?: string; active?: boolean }) {
+export async function updateChecklistTemplateAction(id: string, input: { name?: string; description?: string | null; outline?: string; items?: TemplateItemInput[]; active?: boolean }) {
   return toActionResult(async () => {
     await checklists.updateChecklistTemplate(await templateActor(), id, input);
     refreshTemplates();

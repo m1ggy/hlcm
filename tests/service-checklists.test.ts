@@ -120,6 +120,33 @@ describe("templates", () => {
     // The client workspace never sees the managing company's templates.
     expect(await tenantDb(CLIENT.id).workChecklistTemplate.count()).toBe(0);
   });
+
+  it("saves the editor form's tasks as a list, characters and all", async () => {
+    await inHome(async () => {
+      const t = await createChecklistTemplate(
+        { userId: ada, role: "ADMIN" },
+        {
+          name: "From the form",
+          items: [
+            { section: "  Kickoff ", title: "# Not a section", description: "> not details\nsecond line", dueOffsetDays: 0 },
+            { section: "", title: "Ends like a due date [+3d]", description: "  ", dueOffsetDays: null },
+          ],
+        }
+      );
+      const saved = (await listChecklistTemplates()).find((x) => x.id === t.id)!.items;
+      expect(saved.map((i) => [i.section, i.title, i.dueOffsetDays])).toEqual([
+        ["Kickoff", "# Not a section", 0],
+        [null, "Ends like a due date [+3d]", null],
+      ]);
+      await updateChecklistTemplate({ userId: ada, role: "ADMIN" }, t.id, { items: [{ section: null, title: "Only one", dueOffsetDays: 5 }] });
+      expect((await listChecklistTemplates()).find((x) => x.id === t.id)!.items.map((i) => [i.title, i.dueOffsetDays])).toEqual([["Only one", 5]]);
+      await expect(updateChecklistTemplate({ userId: ada, role: "ADMIN" }, t.id, { items: [] })).rejects.toThrow(/at least one task/);
+      await expect(updateChecklistTemplate({ userId: ada, role: "ADMIN" }, t.id, { items: [{ title: "  " }] })).rejects.toThrow(/needs a name/);
+      await expect(updateChecklistTemplate({ userId: ada, role: "ADMIN" }, t.id, { items: [{ title: "X", dueOffsetDays: -1 }] })).rejects.toThrow(/negative/);
+      await expect(createChecklistTemplate({ userId: val, role: "STAFF" }, { name: "Nope", items: [{ title: "X" }] })).rejects.toThrow(/Only managers/);
+      await updateChecklistTemplate({ userId: ada, role: "ADMIN" }, t.id, { active: false });
+    });
+  });
 });
 
 describe("adding a checklist to a client workspace", () => {

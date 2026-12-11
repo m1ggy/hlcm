@@ -6,8 +6,9 @@ Target: Phase 1 live by Friday 2026-12-11.
 
 ## Status (2026-12-10)
 
-Phase 1 is built (not yet committed): Admin → Service checklists (templates
-written as an outline, "Add starter checklists" = CILA Step II from the PDF
+Phase 1 is built and on main: Admin → Service checklists (templates
+edited in a form of sections and task rows since 2026-12-11; the starters stay
+a text outline in code), "Add starter checklists" = CILA Step II from the PDF
 and CILA Step I from the team's spreadsheet), "Add checklist" on Client
 workspaces, the Checklist tab on such projects (in the client workspace, the
 team edits; the client sees it read-only), a read-only copy for CTK at

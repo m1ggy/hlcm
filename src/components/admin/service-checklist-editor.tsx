@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { parseOutline, groupBySection } from "@/lib/checklist-outline";
+import { ArrowDown, ArrowUp, ClipboardPaste, FileText, Plus, Trash2 } from "lucide-react";
+import { MAX_CHECKLIST_ITEMS, groupBySection, type OutlineItem } from "@/lib/checklist-outline";
 import { createChecklistTemplateAction, deleteChecklistTemplateAction, updateChecklistTemplateAction } from "@/lib/actions/service-checklists";
 import { unexpectedErrorMessage } from "@/lib/action-result";
 import { Button } from "@/components/ui/button";
@@ -12,39 +13,150 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 
-const EXAMPLE = `# Program descriptions
-Description of individuals to be served [+7d]
-> Who the agency will serve, and their needs.
+// A service checklist as a form: sections, each with its tasks in order.
+// Every task has a name, optional details and an optional "due N days after
+// the start date". No special typing to learn (docs/service-checklists-plan.md).
 
-# Policies & procedures
-Admission policy (115.320) [+14d]
-Informed Consent policy (115.210) [+14d]`;
+type Task = { key: number; title: string; details: string; due: string; showDetails: boolean };
+type Section = { key: number; name: string; tasks: Task[]; pasting: string | null };
 
-/** Write or change a service checklist: name, description, and its items as an outline with a live preview. */
+let nextKey = 1;
+const newTask = (title = ""): Task => ({ key: nextKey++, title, details: "", due: "", showDetails: false });
+const newSection = (name = ""): Section => ({ key: nextKey++, name, tasks: [newTask()], pasting: null });
+
+function toSections(items: OutlineItem[]): Section[] {
+  if (items.length === 0) return [newSection()];
+  return groupBySection(items).map((g) => ({
+    key: nextKey++,
+    name: g.section ?? "",
+    pasting: null,
+    tasks: g.rows.map((i) => ({
+      key: nextKey++,
+      title: i.title,
+      details: i.description ?? "",
+      due: i.dueOffsetDays != null ? String(i.dueOffsetDays) : "",
+      showDetails: Boolean(i.description),
+    })),
+  }));
+}
+
+function move<T>(list: T[], from: number, to: number): T[] {
+  if (to < 0 || to >= list.length) return list;
+  const copy = [...list];
+  const [x] = copy.splice(from, 1);
+  copy.splice(to, 0, x);
+  return copy;
+}
+
+const focusTask = (key: number) => requestAnimationFrame(() => document.getElementById(`task-${key}`)?.focus());
+
+/** Write or change a service checklist: name, description, and its sections and tasks. */
 export function ServiceChecklistEditor({
   template,
 }: {
-  template?: { id: string; name: string; description: string | null; active: boolean; outline: string };
+  template?: { id: string; name: string; description: string | null; active: boolean; items: OutlineItem[] };
 }) {
   const router = useRouter();
   const [name, setName] = useState(template?.name ?? "");
   const [description, setDescription] = useState(template?.description ?? "");
-  const [outline, setOutline] = useState(template?.outline ?? "");
   const [active, setActive] = useState(template?.active ?? true);
+  const [sections, setSections] = useState<Section[]>(() => toSections(template?.items ?? []));
   const [isPending, startTransition] = useTransition();
-  const parsed = useMemo(() => parseOutline(outline), [outline]);
-  const groups = useMemo(() => groupBySection(parsed.items), [parsed.items]);
+
+  const taskCount = sections.reduce((n, s) => n + s.tasks.filter((t) => t.title.trim()).length, 0);
+
+  const updateSection = (si: number, patch: Partial<Section>) => setSections((all) => all.map((s, i) => (i === si ? { ...s, ...patch } : s)));
+  const updateTask = (si: number, ti: number, patch: Partial<Task>) =>
+    setSections((all) => all.map((s, i) => (i === si ? { ...s, tasks: s.tasks.map((t, j) => (j === ti ? { ...t, ...patch } : t)) } : s)));
+
+  function addTask(si: number, at?: number) {
+    const t = newTask();
+    setSections((all) => all.map((s, i) => (i === si ? { ...s, tasks: [...s.tasks.slice(0, at ?? s.tasks.length), t, ...s.tasks.slice(at ?? s.tasks.length)] } : s)));
+    focusTask(t.key);
+  }
+
+  function removeTask(si: number, ti: number) {
+    setSections((all) => all.map((s, i) => (i === si ? { ...s, tasks: s.tasks.filter((_, j) => j !== ti) } : s)));
+  }
+
+  function moveTask(si: number, ti: number, by: -1 | 1) {
+    setSections((all) => {
+      const s = all[si];
+      const to = ti + by;
+      // Off the top or bottom of a section: into the neighbouring section.
+      if (to < 0 || to >= s.tasks.length) {
+        const ns = si + by;
+        if (ns < 0 || ns >= all.length) return all;
+        const task = s.tasks[ti];
+        return all.map((x, i) => {
+          if (i === si) return { ...x, tasks: x.tasks.filter((_, j) => j !== ti) };
+          if (i === ns) return { ...x, tasks: by < 0 ? [...x.tasks, task] : [task, ...x.tasks] };
+          return x;
+        });
+      }
+      return all.map((x, i) => (i === si ? { ...x, tasks: move(x.tasks, ti, to) } : x));
+    });
+  }
+
+  function addSection() {
+    const s = newSection();
+    setSections((all) => [...all, s]);
+    requestAnimationFrame(() => document.getElementById(`section-${s.key}`)?.focus());
+  }
+
+  function removeSection(si: number) {
+    const s = sections[si];
+    const filled = s.tasks.filter((t) => t.title.trim()).length;
+    if (filled > 0 && !confirm(`Remove "${s.name || "this section"}" and its ${filled} task${filled === 1 ? "" : "s"}?`)) return;
+    setSections((all) => (all.length === 1 ? [newSection()] : all.filter((_, i) => i !== si)));
+  }
+
+  function addPasted(si: number) {
+    const lines = (sections[si].pasting ?? "")
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim())
+      .filter(Boolean);
+    setSections((all) =>
+      all.map((s, i) => (i === si ? { ...s, pasting: null, tasks: [...s.tasks.filter((t) => t.title.trim() || t.details.trim() || t.due), ...lines.map((l) => newTask(l))] } : s))
+    );
+    if (lines.length) toast.success(`Added ${lines.length} task${lines.length === 1 ? "" : "s"}`);
+  }
+
+  /** The tasks to save, or an error naming the first problem. */
+  function collect(): { items: { section: string | null; title: string; description: string | null; dueOffsetDays: number | null }[] } | { error: string } {
+    const items = [];
+    for (const s of sections) {
+      for (const [ti, t] of s.tasks.entries()) {
+        const where = `${s.name.trim() ? `“${s.name.trim()}”` : "the first section"}, task ${ti + 1}`;
+        if (!t.title.trim()) {
+          if (t.details.trim() || t.due) return { error: `Give ${where} a name, or remove it` };
+          continue;
+        }
+        let due: number | null = null;
+        if (t.due.trim()) {
+          due = Number(t.due);
+          if (!Number.isInteger(due) || due < 0 || due > 999) return { error: `Due days for ${where} must be a whole number from 0 to 999` };
+        }
+        items.push({ section: s.name.trim() || null, title: t.title.trim(), description: t.details.trim() || null, dueOffsetDays: due });
+      }
+    }
+    if (items.length === 0) return { error: "Add at least one task" };
+    if (items.length > MAX_CHECKLIST_ITEMS) return { error: `A checklist can have up to ${MAX_CHECKLIST_ITEMS} tasks` };
+    return { items };
+  }
 
   function save() {
+    const c = collect();
+    if ("error" in c) return void toast.error(c.error);
     startTransition(async () => {
       try {
         if (template) {
-          const r = await updateChecklistTemplateAction(template.id, { name, description, outline, active });
+          const r = await updateChecklistTemplateAction(template.id, { name, description, items: c.items, active });
           if (!r.ok) return void toast.error(r.error);
           toast.success("Checklist saved");
           router.refresh();
         } else {
-          const r = await createChecklistTemplateAction({ name, description, outline });
+          const r = await createChecklistTemplateAction({ name, description, items: c.items });
           if (!r.ok) return void toast.error(r.error);
           toast.success("Checklist created");
           router.push(`/admin/service-checklists/${r.data.id}`);
@@ -65,9 +177,11 @@ export function ServiceChecklistEditor({
     });
   }
 
+  let number = 0;
+
   return (
-    <div className="grid gap-6 lg:grid-cols-2">
-      <div className="space-y-4">
+    <div className="max-w-4xl space-y-6">
+      <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="cl-name">Name</Label>
           <Input id="cl-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="CILA Step II application" maxLength={200} />
@@ -76,65 +190,173 @@ export function ServiceChecklistEditor({
           <Label htmlFor="cl-desc">Description (optional)</Label>
           <Input id="cl-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this service covers" maxLength={2000} />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="cl-outline">Items</Label>
-          <p className="text-xs text-muted-foreground">
-            One item per line, in order. <code># Section</code> starts a section, <code>&gt; text</code> adds details to the item above, and{" "}
-            <code>[+14d]</code> at the end makes it due 14 days after the checklist&apos;s start date.
-          </p>
-          <Textarea id="cl-outline" value={outline} onChange={(e) => setOutline(e.target.value)} placeholder={EXAMPLE} className="min-h-[28rem] font-mono text-sm" spellCheck={false} />
-          {parsed.errors.map((e) => (
-            <p key={e} className="text-sm text-destructive">
-              {e}
-            </p>
-          ))}
-        </div>
-        {template && (
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={active} onCheckedChange={(v) => setActive(Boolean(v))} />
-            Active (offered when adding a checklist to a client)
-          </label>
-        )}
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={save} disabled={isPending || !name.trim() || parsed.items.length === 0 || parsed.errors.length > 0}>
-            {template ? "Save checklist" : "Create checklist"}
-          </Button>
-          {template && (
-            <Button variant="outline" onClick={remove} disabled={isPending}>
-              Delete
-            </Button>
-          )}
-        </div>
-        {template && <p className="text-xs text-muted-foreground">Changes apply to checklists added from now on. Ones already in client workspaces keep their tasks.</p>}
       </div>
 
-      <div className="space-y-2">
-        <p className="text-sm font-medium">
-          Preview <span className="font-normal text-muted-foreground tabular-nums">· {parsed.items.length} items</span>
+      <div className="space-y-1">
+        <h2 className="text-base font-semibold">Tasks</h2>
+        <p className="text-sm text-muted-foreground">
+          Group tasks into sections, in the order they&apos;re done. “Due after” sets a due date that many days after the checklist&apos;s start date; leave it empty for no due date.
         </p>
-        <div className="max-h-[40rem] overflow-y-auto rounded-lg border bg-card">
-          {parsed.items.length === 0 ? (
-            <p className="p-6 text-center text-sm text-muted-foreground">The items you type show here.</p>
-          ) : (
-            groups.map((g, gi) => (
-              <div key={gi}>
-                {g.section && <p className="border-b bg-teal-50/70 px-3 py-2 text-xs font-semibold text-teal-800 dark:bg-teal-950/30 dark:text-teal-200">{g.section}</p>}
-                <ol className="divide-y">
-                  {g.rows.map((item, i) => (
-                    <li key={i} className="flex items-start justify-between gap-3 px-3 py-2 text-sm">
-                      <span>
-                        {item.title}
-                        {item.description && <span className="block text-xs whitespace-pre-line text-muted-foreground">{item.description}</span>}
-                      </span>
-                      {item.dueOffsetDays != null && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">Day {item.dueOffsetDays}</span>}
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            ))
-          )}
-        </div>
       </div>
+
+      <div className="space-y-4">
+        {sections.map((s, si) => (
+          <div key={s.key} className="rounded-lg border bg-card">
+            <div className="flex flex-wrap items-center gap-2 border-b bg-teal-50/70 px-3 py-2 dark:bg-teal-950/30">
+              <Input
+                id={`section-${s.key}`}
+                aria-label={`Section ${si + 1} name`}
+                value={s.name}
+                onChange={(e) => updateSection(si, { name: e.target.value })}
+                placeholder={si === 0 ? "Section name (optional), e.g. Client onboarding" : "Section name, e.g. New Provider Orientation"}
+                maxLength={200}
+                className="h-9 min-w-48 flex-1 bg-background font-medium"
+              />
+              <div className="flex items-center gap-1">
+                <Button variant="ghost" size="icon-sm" aria-label="Move section up" disabled={si === 0} onClick={() => setSections((all) => move(all, si, si - 1))}>
+                  <ArrowUp />
+                </Button>
+                <Button variant="ghost" size="icon-sm" aria-label="Move section down" disabled={si === sections.length - 1} onClick={() => setSections((all) => move(all, si, si + 1))}>
+                  <ArrowDown />
+                </Button>
+                <Button variant="ghost" size="icon-sm" aria-label="Remove section" onClick={() => removeSection(si)}>
+                  <Trash2 />
+                </Button>
+              </div>
+            </div>
+
+            <ol className="divide-y">
+              {s.tasks.map((t, ti) => {
+                if (t.title.trim()) number++;
+                const label = t.title.trim() ? `“${t.title.trim()}”` : `task ${ti + 1}`;
+                return (
+                  <li key={t.key} className="space-y-2 px-3 py-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="w-6 shrink-0 text-right text-sm text-muted-foreground tabular-nums">{t.title.trim() ? number : ""}</span>
+                      <Input
+                        id={`task-${t.key}`}
+                        aria-label={`Task ${ti + 1} name`}
+                        value={t.title}
+                        onChange={(e) => updateTask(si, ti, { title: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            addTask(si, ti + 1);
+                          }
+                        }}
+                        placeholder="What needs doing, e.g. Prepare the Consulting Agreement"
+                        maxLength={500}
+                        className="h-9 min-w-56 flex-1"
+                      />
+                      <label className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                        Due after
+                        <Input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={999}
+                          aria-label={`Due days for ${label}`}
+                          value={t.due}
+                          onChange={(e) => updateTask(si, ti, { due: e.target.value })}
+                          className="h-9 w-16 tabular-nums"
+                        />
+                        days
+                      </label>
+                      <div className="flex items-center gap-0.5">
+                        <Button
+                          variant={t.showDetails ? "secondary" : "ghost"}
+                          size="icon-sm"
+                          aria-label={t.showDetails ? `Hide details for ${label}` : `Add details to ${label}`}
+                          aria-pressed={t.showDetails}
+                          title="Details"
+                          onClick={() => updateTask(si, ti, { showDetails: !t.showDetails })}
+                        >
+                          <FileText />
+                        </Button>
+                        <Button variant="ghost" size="icon-sm" aria-label={`Move ${label} up`} disabled={si === 0 && ti === 0} onClick={() => moveTask(si, ti, -1)}>
+                          <ArrowUp />
+                        </Button>
+                        <Button variant="ghost" size="icon-sm" aria-label={`Move ${label} down`} disabled={si === sections.length - 1 && ti === s.tasks.length - 1} onClick={() => moveTask(si, ti, 1)}>
+                          <ArrowDown />
+                        </Button>
+                        <Button variant="ghost" size="icon-sm" aria-label={`Remove ${label}`} onClick={() => removeTask(si, ti)}>
+                          <Trash2 />
+                        </Button>
+                      </div>
+                    </div>
+                    {t.showDetails && (
+                      <Textarea
+                        aria-label={`Details for ${label}`}
+                        value={t.details}
+                        onChange={(e) => updateTask(si, ti, { details: e.target.value })}
+                        placeholder="What “done” looks like, forms to use, links. The client can see this."
+                        maxLength={4000}
+                        className="ml-8 w-[calc(100%-2rem)] text-sm"
+                      />
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+
+            {s.pasting !== null ? (
+              <div className="space-y-2 border-t p-3">
+                <Label htmlFor={`paste-${s.key}`}>Paste a list: one task per line</Label>
+                <Textarea
+                  id={`paste-${s.key}`}
+                  value={s.pasting}
+                  onChange={(e) => updateSection(si, { pasting: e.target.value })}
+                  placeholder={"NPO Session 1\nNPO Session 2\nNPO Session 3"}
+                  className="min-h-32 text-sm"
+                  autoFocus
+                />
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={() => addPasted(si)} disabled={!s.pasting.trim()}>
+                    Add these tasks
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => updateSection(si, { pasting: null })}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2 border-t p-2">
+                <Button variant="ghost" size="sm" onClick={() => addTask(si)}>
+                  <Plus /> Add task
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => updateSection(si, { pasting: "" })}>
+                  <ClipboardPaste /> Paste a list
+                </Button>
+              </div>
+            )}
+          </div>
+        ))}
+
+        <Button variant="outline" onClick={addSection}>
+          <Plus /> Add section
+        </Button>
+      </div>
+
+      {template && (
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={active} onCheckedChange={(v) => setActive(Boolean(v))} />
+          Active (offered when adding a checklist to a client)
+        </label>
+      )}
+      <div className="flex flex-wrap items-center gap-3 border-t pt-4">
+        <Button onClick={save} disabled={isPending || !name.trim() || taskCount === 0}>
+          {template ? "Save checklist" : "Create checklist"}
+        </Button>
+        {template && (
+          <Button variant="outline" onClick={remove} disabled={isPending}>
+            Delete
+          </Button>
+        )}
+        <span className="text-sm text-muted-foreground tabular-nums">
+          {taskCount} task{taskCount === 1 ? "" : "s"} in {sections.length} section{sections.length === 1 ? "" : "s"}
+        </span>
+      </div>
+      {template && <p className="text-xs text-muted-foreground">Changes apply to checklists added from now on. Ones already in client workspaces keep their tasks.</p>}
     </div>
   );
 }
