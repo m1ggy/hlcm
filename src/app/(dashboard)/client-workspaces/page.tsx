@@ -16,6 +16,7 @@ import { UserFacingError } from "@/lib/user-facing-error";
 import { db } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { LinkClientSelect } from "@/components/workspaces/link-client-select";
+import { WorkspaceListNav } from "@/components/workspaces/workspace-list-nav";
 
 const formatDate = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 const formatDay = (day: string) =>
@@ -77,226 +78,217 @@ export default async function ClientWorkspacesPage({ searchParams }: { searchPar
           Assignments are saved, but switching into client workspaces starts once workspace addresses are turned on.
         </p>
       )}
-      <div className="grid gap-6 md:grid-cols-[16rem_1fr]">
-        <nav className="space-y-1">
-          {workspaces.map((ws) => (
-            <Link
-              key={ws.id}
-              href={`/client-workspaces?w=${ws.slug}`}
-              className={`flex items-center justify-between rounded-md px-3 py-2 text-sm hover:bg-muted ${ws.id === selected.id ? "bg-muted font-medium" : ""}`}
-            >
-              <span className="truncate">{ws.name}</span>
-              <span className="flex items-center gap-1.5">
-                {ws.status === "SUSPENDED" && <Badge variant="outline">Suspended</Badge>}
-                <span className="text-xs text-muted-foreground">{ws.assignedCount}</span>
-              </span>
-            </Link>
-          ))}
-        </nav>
-        <Card className="min-w-0">
-          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-            <div>
-              <CardTitle>{selected.name}</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                {selected.kind === "TASKS" ? "Tasks workspace" : "Full workspace"} · {active.length} assigned
-              </p>
-              {ourClients && (
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-                  <span className="text-muted-foreground">Our client:</span>
-                  <LinkClientSelect key={selected.id} orgId={selected.id} value={selected.linkedClientId} clients={ourClients} />
-                  {selected.linkedClientId && (
-                    <Link href={`/clients/${selected.linkedClientId}`} className="text-primary hover:underline">
-                      Open client
-                    </Link>
-                  )}
-                </div>
-              )}
-            </div>
-            <AssignStaffDialog
-              orgId={selected.id}
-              workspaceName={selected.name}
-              canAddManagers={isAdmin}
-              staff={staff.filter((s) => !assignedIds.has(s.id))}
-            />
-          </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Role there</TableHead>
-                  <TableHead>Since</TableHead>
-                  <TableHead />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {active.map((a) => (
-                  <TableRow key={a.id}>
-                    <TableCell className="font-medium">{a.name}</TableCell>
-                    <TableCell>{a.email}</TableCell>
-                    <TableCell>
-                      {a.role === "MANAGER" ? "Manager" : "Staff"}
-                      {a.canAssign && (
-                        <Badge variant="secondary" className="ml-2">
-                          Account manager
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell>{formatDate(a.createdAt)}</TableCell>
-                    <TableCell className="text-right">
-                      {(isAdmin || (!a.canAssign && a.role === "STAFF")) && (
-                        <RemoveAssignmentButton assignmentId={a.id} name={a.name} workspaceName={selected.name} />
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {active.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={5} className="text-center text-sm text-muted-foreground">
-                      Nobody is assigned yet.
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-            {ended.length > 0 && (
-              <p className="mt-4 text-xs text-muted-foreground">
-                Previously assigned: {ended.map((a) => `${a.name} (until ${a.endedAt ? formatDate(a.endedAt) : "—"})`).join(", ")}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-        {checklists && (
-          <Card className="min-w-0 md:col-start-2">
+      <div className="grid items-start gap-6 md:grid-cols-[16rem_minmax(0,1fr)]">
+        <WorkspaceListNav
+          workspaces={workspaces.map((ws) => ({ id: ws.id, slug: ws.slug, name: ws.name, status: ws.status, assignedCount: ws.assignedCount }))}
+          selectedId={selected.id}
+        />
+        <div className="min-w-0 space-y-6">
+          <Card className="min-w-0">
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
               <div>
-                <CardTitle>Service checklists</CardTitle>
-                <p className="text-sm text-muted-foreground">The checklists in {selected.name}&apos;s workspace and how far along each is. The client sees them too.</p>
+                <CardTitle>{selected.name}</CardTitle>
+                <p className="text-sm text-muted-foreground">
+                  {selected.kind === "TASKS" ? "Tasks workspace" : "Full workspace"} · {active.length} assigned
+                </p>
+                {ourClients && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                    <span className="text-muted-foreground">Our client:</span>
+                    <LinkClientSelect key={selected.id} orgId={selected.id} value={selected.linkedClientId} clients={ourClients} />
+                    {selected.linkedClientId && (
+                      <Link href={`/clients/${selected.linkedClientId}`} className="text-primary hover:underline">
+                        Open client
+                      </Link>
+                    )}
+                  </div>
+                )}
               </div>
-              <AddChecklistDialog orgId={selected.id} workspaceName={selected.name} />
-            </CardHeader>
-            <CardContent className="overflow-x-auto">
-              {checklists.checklists.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No checklists yet. Add one to show the client their progress.</p>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Checklist</TableHead>
-                      <TableHead>Progress</TableHead>
-                      <TableHead>Overdue</TableHead>
-                      <TableHead>Last completed</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {checklists.checklists.map((c) => (
-                      <TableRow key={c.id}>
-                        <TableCell className="font-medium">
-                          <Link className="hover:underline" href={`/client-workspaces/${selected.slug}/checklists/${c.id}`}>
-                            {c.name}
-                          </Link>
-                          {c.status !== "ACTIVE" && (
-                            <Badge variant="outline" className="ml-2">
-                              {c.status === "DONE" ? "Done" : "On hold"}
-                            </Badge>
-                          )}
-                        </TableCell>
-                        <TableCell className="tabular-nums">
-                          <span className="flex items-center gap-2">
-                            <span className="h-1.5 w-20 overflow-hidden rounded-full bg-muted" aria-hidden>
-                              <span className="block h-full rounded-full bg-teal-600" style={{ width: `${c.pct}%` }} />
-                            </span>
-                            {c.done} of {c.total}
-                          </span>
-                        </TableCell>
-                        <TableCell className={c.overdue ? "font-semibold text-destructive tabular-nums" : "text-muted-foreground tabular-nums"}>
-                          {c.overdue ? `${c.overdue} overdue` : "None"}
-                        </TableCell>
-                        <TableCell className="text-sm">
-                          {c.lastCompleted ? `${formatDay(c.lastCompleted.day)}${c.lastCompleted.by ? ` · ${c.lastCompleted.by}` : ""}` : <span className="text-muted-foreground">Nothing yet</span>}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
-        )}
-        {clientPeople && (
-          <Card className="min-w-0 md:col-start-2">
-            <CardHeader>
-              <CardTitle>{selected.name}&apos;s people</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Mobile numbers and the evening text update. Sign someone up only after they&apos;ve agreed to get texts.
-              </p>
-            </CardHeader>
-            <CardContent>
-              <ClientTextSignups key={selected.id} orgId={selected.id} people={clientPeople.people} dailyTextOn={clientPeople.dailyTextOn} />
-            </CardContent>
-          </Card>
-        )}
-        {eveningTexts && (
-          <Card className="min-w-0 md:col-start-2">
-            <CardHeader>
-              <CardTitle>Evening texts sent</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Each evening text that went out to {selected.name}&apos;s people, newest first, with who got each one. Shows the last 60.
-              </p>
+              <AssignStaffDialog
+                orgId={selected.id}
+                workspaceName={selected.name}
+                canAddManagers={isAdmin}
+                staff={staff.filter((s) => !assignedIds.has(s.id))}
+              />
             </CardHeader>
             <CardContent className="overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Day</TableHead>
-                    <TableHead>Sent</TableHead>
-                    <TableHead>Text</TableHead>
-                    <TableHead>Recipients</TableHead>
+                    <TableHead>Name</TableHead>
+                    <TableHead>Email</TableHead>
+                    <TableHead>Role there</TableHead>
+                    <TableHead>Since</TableHead>
+                    <TableHead />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {eveningTexts.map((t) => (
-                    <TableRow key={t.day} className="align-top">
-                      <TableCell className="whitespace-nowrap font-medium">{formatDay(t.day)}</TableCell>
-                      <TableCell className="whitespace-nowrap">{formatTime(t.sentAt, evening?.timeZone ?? null)}</TableCell>
-                      <TableCell className="max-w-md whitespace-normal text-sm">
-                        {t.note || <span className="text-muted-foreground">The day&apos;s headline (no note written)</span>}
+                  {active.map((a) => (
+                    <TableRow key={a.id}>
+                      <TableCell className="font-medium">{a.name}</TableCell>
+                      <TableCell>{a.email}</TableCell>
+                      <TableCell>
+                        {a.role === "MANAGER" ? "Manager" : "Staff"}
+                        {a.canAssign && (
+                          <Badge variant="secondary" className="ml-2">
+                            Account manager
+                          </Badge>
+                        )}
                       </TableCell>
-                      <TableCell className="whitespace-normal text-sm">
-                        {t.recipients.length === 0 ? (
-                          <span className="text-muted-foreground">Nobody signed up</span>
-                        ) : (
-                          <ul className="space-y-0.5">
-                            {t.recipients.map((r, i) => (
-                              <li key={i}>
-                                {r.name ?? "Removed person"} <span className="text-muted-foreground">{r.toNumber}</span>{" "}
-                                {r.ok ? (
-                                  <Badge variant="secondary">Sent</Badge>
-                                ) : (
-                                  <Badge variant="destructive" title={r.error ?? undefined}>
-                                    Failed
-                                  </Badge>
-                                )}
-                              </li>
-                            ))}
-                          </ul>
+                      <TableCell>{formatDate(a.createdAt)}</TableCell>
+                      <TableCell className="text-right">
+                        {(isAdmin || (!a.canAssign && a.role === "STAFF")) && (
+                          <RemoveAssignmentButton assignmentId={a.id} name={a.name} workspaceName={selected.name} />
                         )}
                       </TableCell>
                     </TableRow>
                   ))}
-                  {eveningTexts.length === 0 && (
+                  {active.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={4} className="text-center text-sm text-muted-foreground">
-                        No evening texts have gone out yet.
+                      <TableCell colSpan={5} className="text-center text-sm text-muted-foreground">
+                        Nobody is assigned yet.
                       </TableCell>
                     </TableRow>
                   )}
                 </TableBody>
               </Table>
+              {ended.length > 0 && (
+                <p className="mt-4 text-xs text-muted-foreground">
+                  Previously assigned: {ended.map((a) => `${a.name} (until ${a.endedAt ? formatDate(a.endedAt) : "—"})`).join(", ")}
+                </p>
+              )}
             </CardContent>
           </Card>
-        )}
+          {checklists && (
+            <Card className="min-w-0">
+              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle>Service checklists</CardTitle>
+                  <p className="text-sm text-muted-foreground">The checklists in {selected.name}&apos;s workspace and how far along each is. The client sees them too.</p>
+                </div>
+                <AddChecklistDialog orgId={selected.id} workspaceName={selected.name} />
+              </CardHeader>
+              <CardContent className="overflow-x-auto">
+                {checklists.checklists.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No checklists yet. Add one to show the client their progress.</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Checklist</TableHead>
+                        <TableHead>Progress</TableHead>
+                        <TableHead>Overdue</TableHead>
+                        <TableHead>Last completed</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {checklists.checklists.map((c) => (
+                        <TableRow key={c.id}>
+                          <TableCell className="font-medium">
+                            <Link className="hover:underline" href={`/client-workspaces/${selected.slug}/checklists/${c.id}`}>
+                              {c.name}
+                            </Link>
+                            {c.status !== "ACTIVE" && (
+                              <Badge variant="outline" className="ml-2">
+                                {c.status === "DONE" ? "Done" : "On hold"}
+                              </Badge>
+                            )}
+                          </TableCell>
+                          <TableCell className="tabular-nums">
+                            <span className="flex items-center gap-2">
+                              <span className="h-1.5 w-20 overflow-hidden rounded-full bg-muted" aria-hidden>
+                                <span className="block h-full rounded-full bg-teal-600" style={{ width: `${c.pct}%` }} />
+                              </span>
+                              {c.done} of {c.total}
+                            </span>
+                          </TableCell>
+                          <TableCell className={c.overdue ? "font-semibold text-destructive tabular-nums" : "text-muted-foreground tabular-nums"}>
+                            {c.overdue ? `${c.overdue} overdue` : "None"}
+                          </TableCell>
+                          <TableCell className="text-sm">
+                            {c.lastCompleted ? `${formatDay(c.lastCompleted.day)}${c.lastCompleted.by ? ` · ${c.lastCompleted.by}` : ""}` : <span className="text-muted-foreground">Nothing yet</span>}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            </Card>
+          )}
+          {clientPeople && (
+            <Card className="min-w-0">
+              <CardHeader>
+                <CardTitle>{selected.name}&apos;s people</CardTitle>
+                <p className="text-sm text-muted-foreground">
+                  Mobile numbers and the evening text update. Sign someone up only after they&apos;ve agreed to get texts.
+                </p>
+              </CardHeader>
+              <CardContent>
+                <ClientTextSignups key={selected.id} orgId={selected.id} people={clientPeople.people} dailyTextOn={clientPeople.dailyTextOn} />
+              </CardContent>
+            </Card>
+          )}
+          {eveningTexts && (
+            <Card className="min-w-0">
+              <CardHeader>
+                <CardTitle>Evening texts sent</CardTitle>
+                <p className="text-sm text-muted-foreground">
+                  Each evening text that went out to {selected.name}&apos;s people, newest first, with who got each one. Shows the last 60.
+                </p>
+              </CardHeader>
+              <CardContent className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Day</TableHead>
+                      <TableHead>Sent</TableHead>
+                      <TableHead>Text</TableHead>
+                      <TableHead>Recipients</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {eveningTexts.map((t) => (
+                      <TableRow key={t.day} className="align-top">
+                        <TableCell className="whitespace-nowrap font-medium">{formatDay(t.day)}</TableCell>
+                        <TableCell className="whitespace-nowrap">{formatTime(t.sentAt, evening?.timeZone ?? null)}</TableCell>
+                        <TableCell className="max-w-md whitespace-normal text-sm">
+                          {t.note || <span className="text-muted-foreground">The day&apos;s headline (no note written)</span>}
+                        </TableCell>
+                        <TableCell className="whitespace-normal text-sm">
+                          {t.recipients.length === 0 ? (
+                            <span className="text-muted-foreground">Nobody signed up</span>
+                          ) : (
+                            <ul className="space-y-0.5">
+                              {t.recipients.map((r, i) => (
+                                <li key={i}>
+                                  {r.name ?? "Removed person"} <span className="text-muted-foreground">{r.toNumber}</span>{" "}
+                                  {r.ok ? (
+                                    <Badge variant="secondary">Sent</Badge>
+                                  ) : (
+                                    <Badge variant="destructive" title={r.error ?? undefined}>
+                                      Failed
+                                    </Badge>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {eveningTexts.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={4} className="text-center text-sm text-muted-foreground">
+                          No evening texts have gone out yet.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
+        </div>
       </div>
     </div>
   );
