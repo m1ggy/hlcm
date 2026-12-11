@@ -18,7 +18,7 @@ export function AddStarterChecklistsButton({ variant = "outline" }: { variant?: 
         startTransition(async () => {
           const r = await addStarterChecklistsAction();
           if (!r.ok) return void toast.error(r.error);
-          toast.success(r.data.length ? `Added ${r.data.join(" and ")}` : "You already have the starter checklists");
+          toast.success(r.data.length ? `Added ${r.data.length === 1 ? r.data[0] : `${r.data.length} checklists: ${r.data.join(", ")}`}` : "You already have the starter checklists");
           router.refresh();
         })
       }

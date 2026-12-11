@@ -5,7 +5,7 @@ import { DEFAULT_TIMEZONE } from "@/lib/time-entries";
 import { recordAudit } from "@/lib/audit";
 import { UserFacingError } from "@/lib/user-facing-error";
 import { MAX_CHECKLIST_ITEMS, NO_MOVEMENT_WORKING_DAYS, addDays, checklistProgress, parseOutline, workingDaysBetween, type ChecklistRow, type OutlineItem } from "@/lib/checklist-outline";
-import { STARTER_CHECKLISTS } from "@/lib/checklist-starters";
+import { RETIRED_STARTER_NAMES, STARTER_CHECKLISTS } from "@/lib/checklist-starters";
 import { isOverdue, type WorkTaskStatus } from "@/lib/work";
 import {
   checklistAccess,
@@ -179,6 +179,12 @@ export async function addStarterChecklists(actor: TemplateActor) {
     if (have.has(s.name.toLowerCase())) continue;
     await createChecklistTemplate(actor, { name: s.name, description: s.description, outline: s.outline });
     added.push(s.name);
+  }
+  // The older CILA starters are replaced by the new ones: turn them off so the
+  // "Add checklist" picker doesn't offer both. Checklists already added to
+  // clients are copies and stay as they are.
+  if (added.length) {
+    await db.workChecklistTemplate.updateMany({ where: { name: { in: RETIRED_STARTER_NAMES }, active: true }, data: { active: false } });
   }
   return added;
 }

@@ -76,14 +76,16 @@ describe("the outline format", () => {
     expect(parseOutline("> orphan").errors[0]).toMatch(/item above/);
   });
 
-  it("ships the CILA Step II checklist as 5 + 24 items", () => {
-    const step2 = parseOutline(STARTER_CHECKLISTS[0].outline);
-    expect(step2.errors).toEqual([]);
-    expect(groupBySection(step2.items).map((g) => [g.section, g.rows.length])).toEqual([
-      ["Program descriptions", 5],
-      ["Policies & procedures (Rule 115)", 24],
-    ]);
-    expect(parseOutline(STARTER_CHECKLISTS[1].outline).errors).toEqual([]);
+  it("ships the five starter checklists, all parsing cleanly", () => {
+    const counts = STARTER_CHECKLISTS.map((c) => {
+      const { items, errors } = parseOutline(c.outline);
+      expect(errors).toEqual([]);
+      return [c.name, items.length];
+    });
+    expect(counts).toEqual([["CILA Step I", 39], ["CILA Step II", 43], ["CILA Step III", 24], ["Home care agency opening", 51], ["Payer & MCO enrollment", 21]]);
+    const step2 = groupBySection(parseOutline(STARTER_CHECKLISTS[1].outline).items);
+    expect(step2.find((g) => g.section === "Policies & procedures (Rule 115)")?.rows).toHaveLength(23);
+    expect(STARTER_CHECKLISTS.map((c) => c.outline).join("\n")).not.toMatch(/password|passwd/i);
   });
 
   it("counts progress without cancelled items", () => {
@@ -96,10 +98,13 @@ describe("templates", () => {
   it("adds the starter checklists once, managers only", async () => {
     await inHome(async () => {
       await expect(addStarterChecklists({ userId: val, role: "STAFF" })).rejects.toThrow(/Only managers/);
-      expect(await addStarterChecklists({ userId: ada, role: "ADMIN" })).toEqual(["CILA Step II application", "CILA Step I application"]);
+      const old = await createChecklistTemplate({ userId: ada, role: "ADMIN" }, { name: "CILA Step II application", outline: "Old item" });
+      expect(await addStarterChecklists({ userId: ada, role: "ADMIN" })).toEqual(STARTER_CHECKLISTS.map((c) => c.name));
       expect(await addStarterChecklists({ userId: ada, role: "ADMIN" })).toEqual([]);
-      const list = await listChecklistTemplates();
-      expect(list.find((t) => t.name === "CILA Step II application")?.items).toHaveLength(29);
+      const list = await listChecklistTemplates({ includeInactive: true });
+      expect(list.find((t) => t.name === "CILA Step II")?.items).toHaveLength(43);
+      expect(list.find((t) => t.id === old.id)?.active).toBe(false);
+      expect(list.find((t) => t.name === "CILA Step III")?.items[0]).toMatchObject({ title: "Confirm or obtain the agency NPI", dueOffsetDays: 7 });
     });
   });
 
@@ -154,7 +159,7 @@ describe("adding a checklist to a client workspace", () => {
   let templateId = "";
 
   it("needs a manager or account manager, assigned there", async () => {
-    templateId = (await inHome(() => listChecklistTemplates())).find((t) => t.name === "CILA Step II application")!.id;
+    templateId = (await inHome(() => listChecklistTemplates())).find((t) => t.name === "CILA Step II")!.id;
     await inHome(async () => {
       await expect(addChecklistToWorkspace({ userId: sam, orgId: HOME.id, role: "STAFF" }, { orgId: CLIENT.id, templateId })).rejects.toThrow(/Only managers/);
       await expect(addChecklistToWorkspace(by(), { orgId: CLIENT.id, templateId })).rejects.toThrow(/Assign yourself/);
@@ -174,17 +179,17 @@ describe("adding a checklist to a client workspace", () => {
       })
     );
     projectId = r.project.id;
-    expect(r.itemCount).toBe(28);
+    expect(r.itemCount).toBe(42);
     // Val hears once, about all of them; Mo (who added it) doesn't.
-    expect(r.notifications).toEqual([expect.objectContaining({ userId: valActor.userId, type: "WORK_TASK_ASSIGNED", message: expect.stringContaining("28 items") })]);
+    expect(r.notifications).toEqual([expect.objectContaining({ userId: valActor.userId, type: "WORK_TASK_ASSIGNED", message: expect.stringContaining("42 items") })]);
 
     const c = tenantDb(CLIENT.id);
     const project = await c.workProject.findUniqueOrThrow({ where: { id: projectId } });
-    expect(project).toMatchObject({ name: "CILA Step II application", checklistName: "CILA Step II application", clientVisible: true, createdById: moActor.userId });
+    expect(project).toMatchObject({ name: "CILA Step II", checklistName: "CILA Step II", clientVisible: true, createdById: moActor.userId });
     const tasks = await c.workTask.findMany({ where: { projectId }, orderBy: { sortOrder: "asc" }, include: { assignees: true } });
-    expect(tasks).toHaveLength(28);
-    expect(tasks[0]).toMatchObject({ section: "Program descriptions", title: "Description of individuals to be served", clientVisible: true });
-    expect(tasks[5].section).toBe("Policies & procedures (Rule 115)");
+    expect(tasks).toHaveLength(42);
+    expect(tasks[0]).toMatchObject({ section: "Start Step II", title: "Confirm the Step II agreement and payment", clientVisible: true });
+    expect(tasks[10].section).toBe("Policies & procedures (Rule 115)");
     expect(tasks.some((t) => t.title.startsWith("Sex education"))).toBe(false);
     expect(tasks.every((t) => t.assignees.map((a) => a.userId).join() === valActor.userId)).toBe(true);
     // The audit trail is in both workspaces.
@@ -211,12 +216,12 @@ describe("adding a checklist to a client workspace", () => {
     const home = await tenantDb(HOME.id).notification.findMany({ where: { type: "WORK_TASK_COMPLETED" } });
     // Ada (ADMIN) and Mo (account manager), never Val who did it.
     expect(home.map((n) => n.userId).sort()).toEqual([ada, mo].sort());
-    expect(home[0].message).toBe(`Val VA completed "Admission policy (115.320)" — ${CLIENT.name} · CILA Step II application`);
+    expect(home[0].message).toBe(`Val VA completed "Admission policy (115.320)" — ${CLIENT.name} · CILA Step II`);
     expect(home[0]).toMatchObject({ entityType: "ClientChecklist", entityId: `${CLIENT.slug}:${projectId}:${task.id}` });
     expect(notificationPath(home[0].entityType, home[0].entityId)).toBe(`/client-workspaces/${CLIENT.slug}/checklists/${projectId}?task=${task.id}`);
 
     const client = await c.notification.findMany({ where: { type: "WORK_TASK_COMPLETED" } });
-    expect(client.map((n) => [n.userId, n.message])).toEqual([[clientOwner, `Val VA completed "Admission policy (115.320)" in CILA Step II application`]]);
+    expect(client.map((n) => [n.userId, n.message])).toEqual([[clientOwner, `Val VA completed "Admission policy (115.320)" in CILA Step II`]]);
   });
 
   it("sends nothing for tasks outside a checklist, or that aren't finished", async () => {
@@ -234,7 +239,7 @@ describe("adding a checklist to a client workspace", () => {
   it("reads progress and rows from the managing company", async () => {
     const list = await inHome(() => listWorkspaceChecklists(asMo(), CLIENT.id));
     const step2 = list.checklists.find((x) => x.id === projectId)!;
-    expect(step2).toMatchObject({ done: 1, total: 28, pct: 4, lastCompleted: { by: "Val VA" } });
+    expect(step2).toMatchObject({ done: 1, total: 42, pct: 2, lastCompleted: { by: "Val VA" } });
     expect(list.canOpen).toBe(true);
 
     const detail = (await inHome(() => getWorkspaceChecklist(by(), CLIENT.slug, projectId)))!;
