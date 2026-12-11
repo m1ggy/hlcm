@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { TaskCheck } from "./task-update-dialog";
+import { TaskCheck, TaskUpdateButton, TaskUpdateDialog } from "./task-update-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AvatarInitials } from "@/components/ui/avatar-initials";
@@ -308,6 +308,12 @@ function TaskList({
                   </span>
                   <TaskMeta task={t} today={today} />
                 </button>
+                {scope.canEditTasks && (
+                  <TaskUpdateButton
+                    className="mr-2"
+                    task={{ id: t.id, title: t.title, status: t.status, clientCanSee: projectClientVisible && t.clientVisible, needsApproval: t.needsApproval }}
+                  />
+                )}
               </li>
             ))}
             {g.status === "TODO" && scope.canEditTasks && <QuickAdd projectId={projectId} assignTo={quickAddAssignee} onCreated={onCreated} />}
@@ -479,6 +485,9 @@ function TaskBoard({
   const [items, setItems] = useState(tasks);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
   const draggable = scope.canEditTasks;
+  // A card dropped on Blocked isn't moved until the update box says what it's
+  // waiting on; posting it moves the task.
+  const [blocking, setBlocking] = useState<ProjectTask | null>(null);
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
@@ -487,6 +496,7 @@ function TaskBoard({
     if (!moving) return;
     const overId = String(over.id);
     const target: WorkTaskStatus = overId.startsWith("column:") ? (overId.slice(7) as WorkTaskStatus) : (items.find((t) => t.id === overId)?.status ?? moving.status);
+    if (target === "BLOCKED" && moving.status !== "BLOCKED") return setBlocking(moving);
 
     const column = items.filter((t) => t.status === target && t.id !== moving.id);
     const overIndex = column.findIndex((t) => t.id === overId);
@@ -512,6 +522,18 @@ function TaskBoard({
 
   return (
     <DndContext id="work-board" sensors={sensors} collisionDetection={closestCorners} onDragEnd={handleDragEnd}>
+      {blocking && (
+        <TaskUpdateDialog
+          open
+          onOpenChange={(o) => !o && setBlocking(null)}
+          target={{ taskId: blocking.id }}
+          taskTitle={blocking.title}
+          mode="update"
+          initialStatus="BLOCKED"
+          clientCanSee={projectClientVisible && blocking.clientVisible}
+          currentStatus={blocking.status}
+        />
+      )}
       <div className="flex gap-4 overflow-x-auto pb-4">
         {columns.map((c) => (
           <BoardColumn key={c.status} status={c.status} tasks={c.tasks} today={today} onOpen={onOpen} draggable={draggable} projectClientVisible={projectClientVisible} />

@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { MessageSquarePlus } from "lucide-react";
 import { clientWorkUpdateDefaultsAction, postClientWorkUpdateAction, postTaskUpdateAction, taskUpdateDefaultsAction, updateTaskAction } from "@/lib/actions/work";
 import { completeTaskWithUpdate, licensingTaskUpdateDefaultsAction, updateTask as updateLicensingTask } from "@/lib/actions/tasks";
 import { WORK_TASK_STATUSES, WORK_TASK_STATUS_LABELS, type WorkTaskStatus } from "@/lib/work";
@@ -17,7 +18,9 @@ import { StatusDot } from "./work-status";
 
 // "What did you do?" (docs/task-updates-plan.md): written on the task, posted
 // there, and added to the writer's end-of-day report. Opened by ticking a
-// task's checkbox (finishes it) or by "Post update" in the task panel.
+// task's checkbox (finishes it), by "Post update" in the task panel or a
+// list row's Update button, or by moving a task to Blocked, which asks what
+// it's waiting on.
 
 /**
  * The task: a Projects & tasks one here, one in a client workspace (orgId,
@@ -33,6 +36,7 @@ export function TaskUpdateDialog({
   mode,
   clientCanSee,
   currentStatus,
+  initialStatus,
   allowSkip = false,
   onDone,
 }: {
@@ -45,6 +49,8 @@ export function TaskUpdateDialog({
   /** The client can see this task, so the update can be shared with them. */
   clientCanSee: boolean;
   currentStatus: WorkTaskStatus;
+  /** The status the update starts on, when it isn't the current one (Blocked: asks what it's waiting on). */
+  initialStatus?: WorkTaskStatus;
   /** Subtasks: tick without writing anything. */
   allowSkip?: boolean;
   onDone?: () => void;
@@ -53,9 +59,19 @@ export function TaskUpdateDialog({
   const [text, setText] = useState("");
   const [minutes, setMinutes] = useState("");
   const [share, setShare] = useState(true);
-  const [status, setStatus] = useState<WorkTaskStatus>(currentStatus);
+  const startStatus = initialStatus ?? currentStatus;
+  const [status, setStatus] = useState<WorkTaskStatus>(startStatus);
+  const blocked = mode === "update" && status === "BLOCKED";
   const [addsToReport, setAddsToReport] = useState(true);
   const [isPending, startTransition] = useTransition();
+
+  // Each opening starts from the task's status as it is now, or the one asked
+  // for (the dialog stays mounted between openings).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setStatus(startStatus);
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -80,7 +96,7 @@ export function TaskUpdateDialog({
     setText("");
     setMinutes("");
     setShare(true);
-    setStatus(currentStatus);
+    setStatus(startStatus);
   }
 
   function finish(message: string) {
@@ -92,7 +108,7 @@ export function TaskUpdateDialog({
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!text.trim()) return void toast.error("Say what you did");
+    if (!text.trim()) return void toast.error(blocked ? "Say what it's waiting on" : "Say what you did");
     const mins = minutes.trim() ? Number(minutes) : null;
     if (mins !== null && (!Number.isFinite(mins) || mins < 0 || mins > 1440)) return void toast.error("Minutes must be between 0 and 1440");
     const input = { text, minutes: mins, shareWithClient: clientCanSee && share, complete: mode === "complete", status: mode === "update" ? status : null };
@@ -131,21 +147,27 @@ export function TaskUpdateDialog({
       <DialogContent>
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>{mode === "complete" ? "What did you do?" : "Post an update"}</DialogTitle>
+            <DialogTitle>{mode === "complete" ? "What did you do?" : blocked ? "What's it waiting on?" : "Post an update"}</DialogTitle>
             <DialogDescription>
               {taskTitle}
               {addsToReport && <span className="block">This also goes on your end-of-day report for today.</span>}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1">
-            <Label htmlFor="update-text">{mode === "complete" ? "What you did to finish it" : "What you did"}</Label>
+            <Label htmlFor="update-text">{mode === "complete" ? "What you did to finish it" : blocked ? "Who or what it's waiting on, and when you'll follow up" : "What you did, and what's next"}</Label>
             <Textarea
               id="update-text"
               rows={4}
               autoFocus
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Called the county office and confirmed the inspection for Tuesday."
+              placeholder={
+                blocked
+                  ? "Waiting on the client to send the signed W-9. Asked again today; following up Thursday."
+                  : mode === "update"
+                    ? "Drafted the first half of the policy; finishing the rest tomorrow."
+                    : "Called the county office and confirmed the inspection for Tuesday."
+              }
             />
           </div>
           <div className="flex flex-wrap items-end gap-4">
@@ -195,7 +217,7 @@ export function TaskUpdateDialog({
                 Cancel
               </Button>
               <Button type="submit" loading={isPending}>
-                {mode === "complete" ? "Mark done" : "Post update"}
+                {mode === "complete" ? "Mark done" : blocked && currentStatus !== "BLOCKED" ? "Mark blocked" : "Post update"}
               </Button>
             </div>
           </DialogFooter>
@@ -275,6 +297,43 @@ export function TaskCheck({
         clientCanSee={task.clientCanSee}
         currentStatus={task.status as WorkTaskStatus}
       />
+    </>
+  );
+}
+
+/**
+ * A list row's "Update" button: posts progress on a task that isn't finished
+ * without opening its panel. Hidden once the task is done or cancelled.
+ */
+export function TaskUpdateButton({
+  task,
+  orgId,
+  className,
+}: {
+  task: { id: string; title: string; status: string; clientCanSee: boolean; needsApproval?: boolean };
+  orgId?: string;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  if (task.status === "DONE" || task.status === "CANCELLED" || task.needsApproval) return null;
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        className={className}
+        aria-label={`Post an update on "${task.title}"`}
+        title="Post an update"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen(true);
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <MessageSquarePlus className="size-3.5" /> Update
+      </Button>
+      <TaskUpdateDialog open={open} onOpenChange={setOpen} target={{ taskId: task.id, orgId }} taskTitle={task.title} mode="update" clientCanSee={task.clientCanSee} currentStatus={task.status as WorkTaskStatus} />
     </>
   );
 }

@@ -9,7 +9,7 @@ import { checklistProgress, groupBySection, type ChecklistRow } from "@/lib/chec
 import { WORK_TASK_STATUSES, WORK_TASK_STATUS_LABELS, isOverdue, type WorkTaskStatus } from "@/lib/work";
 import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { TaskCheck } from "./task-update-dialog";
+import { TaskCheck, TaskUpdateButton, TaskUpdateDialog } from "./task-update-dialog";
 import { StatusDot, WorkStatusPill, formatDay } from "./work-status";
 
 // The service checklist table (docs/service-checklists-plan.md): every item
@@ -107,6 +107,10 @@ function ChecklistTableRow({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [due, setDue] = useState(row.dueDate ?? "");
+  // Done and Blocked from the status menu go through the update box: what was
+  // done, or what it's waiting on.
+  const [asking, setAsking] = useState<null | "DONE" | "BLOCKED">(null);
+  const clientCanSee = projectClientVisible && row.clientVisible;
   const overdue = isOverdue({ status: row.status, dueDate: row.dueDate }, today);
   const finished = row.status === "DONE" || row.status === "CANCELLED";
 
@@ -134,9 +138,7 @@ function ChecklistTableRow({
     <tr id={`item-${row.id}`} className={cn("border-b last:border-b-0 align-top hover:bg-muted/40", highlighted && "bg-amber-50 dark:bg-amber-950/40", isPending && "opacity-60")}>
       <td className="px-3 py-2.5">
         <div className="flex items-start gap-2.5">
-          {editable && (
-            <TaskCheck className="mt-0.5" task={{ id: row.id, title: row.title, status: row.status, clientCanSee: projectClientVisible && row.clientVisible }} />
-          )}
+          {editable && <TaskCheck className="mt-0.5" task={{ id: row.id, title: row.title, status: row.status, clientCanSee }} />}
           {onOpen ? (
             <button type="button" className="min-w-0 text-left hover:underline focus-visible:underline" onClick={() => onOpen(row.id)}>
               {title}
@@ -144,7 +146,20 @@ function ChecklistTableRow({
           ) : (
             title
           )}
+          {editable && <TaskUpdateButton className="-my-1 ml-auto shrink-0" task={{ id: row.id, title: row.title, status: row.status, clientCanSee }} />}
         </div>
+        {asking && (
+          <TaskUpdateDialog
+            open
+            onOpenChange={(o) => !o && setAsking(null)}
+            target={{ taskId: row.id }}
+            taskTitle={row.title}
+            mode={asking === "DONE" ? "complete" : "update"}
+            initialStatus={asking === "BLOCKED" ? "BLOCKED" : undefined}
+            clientCanSee={clientCanSee}
+            currentStatus={row.status}
+          />
+        )}
       </td>
       <td className="px-3 py-2.5 whitespace-nowrap">
         {row.assignees.length ? row.assignees.map((a) => a.name).join(", ") : <span className="text-muted-foreground">Unassigned</span>}
@@ -189,7 +204,11 @@ function ChecklistTableRow({
           <Select
             items={Object.fromEntries(WORK_TASK_STATUSES.map((s) => [s, WORK_TASK_STATUS_LABELS[s]]))}
             value={row.status}
-            onValueChange={(v) => v && v !== row.status && save({ status: v as WorkTaskStatus }, `Moved to ${WORK_TASK_STATUS_LABELS[v as WorkTaskStatus]}`)}
+            onValueChange={(v) => {
+              if (!v || v === row.status) return;
+              if (v === "DONE" || v === "BLOCKED") return setAsking(v);
+              save({ status: v as WorkTaskStatus }, `Moved to ${WORK_TASK_STATUS_LABELS[v as WorkTaskStatus]}`);
+            }}
           >
             <SelectTrigger size="sm" className="w-36" aria-label={`Status of "${row.title}"`} disabled={isPending}>
               <SelectValue />

@@ -10,7 +10,7 @@ import { isOverdue, projectColorClass, type WorkScope, type WorkTaskPriority, ty
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PriorityLabel, WorkStatusPill, formatDay } from "./work-status";
-import { TaskCheck } from "./task-update-dialog";
+import { TaskCheck, TaskUpdateButton } from "./task-update-dialog";
 import { TaskSheet, type LinkedTaskWorkspace } from "./task-sheet";
 
 // Client work in the home workspace (docs/workspace-tasks-plan.md, Phase 5):
@@ -126,6 +126,10 @@ export function ClientWorkList({
                         {t.dueDate ? (overdue ? `Overdue · ${formatDay(t.dueDate)}` : formatDay(t.dueDate)) : "No due date"}
                       </span>
                     </button>
+                    <TaskUpdateButton
+                      orgId={g.workspace.orgId}
+                      task={{ id: t.id, title: t.title, status: t.status, clientCanSee: t.clientVisible && t.project.clientVisible }}
+                    />
                     <Button
                       size="sm"
                       variant={running ? "default" : "ghost"}

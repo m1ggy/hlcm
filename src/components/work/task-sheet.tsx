@@ -307,7 +307,7 @@ function TaskBody({
   const [reason, setReason] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   // "What did you do?" (docs/task-updates-plan.md): for this task, or a subtask being ticked.
-  const [updating, setUpdating] = useState<{ id: string; title: string; mode: "complete" | "update"; subtask: boolean } | null>(null);
+  const [updating, setUpdating] = useState<{ id: string; title: string; mode: "complete" | "update"; subtask: boolean; initialStatus?: WorkTaskStatus } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   // Picked/dropped files waiting on the upload dialog (optional description).
   const [staged, setStaged] = useState<File[] | null>(null);
@@ -350,6 +350,7 @@ function TaskBody({
           mode={updating.mode}
           clientCanSee={task.clientVisible && task.project.clientVisible}
           currentStatus={updating.subtask ? "TODO" : status}
+          initialStatus={updating.initialStatus}
           allowSkip={updating.subtask}
           onDone={() => run(async () => ({ ok: true as const, data: undefined }))}
         />
@@ -415,6 +416,15 @@ function TaskBody({
         <NudgeBar task={task} currentUserId={currentUserId} isPending={isPending} onNudge={(note) => run(() => nudgeTaskAction(task.id, note, o), "Nudge sent")} />
       )}
 
+      {edit && !pending && isOpenStatus(status) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Button size="sm" disabled={isPending} onClick={() => setUpdating({ id: task.id, title: task.title, mode: "update", subtask: false })}>
+            <MessageSquarePlus className="size-3.5" /> Post update
+          </Button>
+          <span className="text-xs text-muted-foreground">Not finished? Say where it stands. It goes on your end-of-day report.</span>
+        </div>
+      )}
+
       {task.declineReason && status === "CANCELLED" && (
         <div className="rounded-lg border bg-muted px-3 py-2 text-sm">
           <p className="font-medium">Request declined</p>
@@ -434,6 +444,8 @@ function TaskBody({
                 if (!v || v === status) return;
                 // Finishing a task asks what was done, like its checkbox.
                 if (v === "DONE" && !task.parent) return setUpdating({ id: task.id, title: task.title, mode: "complete", subtask: false });
+                // Blocked asks what it's waiting on, so it never reads as just stuck.
+                if (v === "BLOCKED") return setUpdating({ id: task.id, title: task.title, mode: "update", subtask: false, initialStatus: "BLOCKED" });
                 run(() => updateTaskAction(task.id, { status: v as WorkTaskStatus }, o));
               }}
             >
@@ -550,9 +562,6 @@ function TaskBody({
           </label>
           <div className="flex flex-wrap items-center gap-3">
             {task.trackedHours !== null && <span className="font-mono text-xs tabular-nums text-muted-foreground">{task.trackedHours}h tracked</span>}
-            <Button size="sm" variant="outline" disabled={isPending || pending} onClick={() => setUpdating({ id: task.id, title: task.title, mode: "update", subtask: false })}>
-              <MessageSquarePlus className="size-3.5" /> Post update
-            </Button>
             <Button
               size="sm"
               variant="outline"

@@ -6,7 +6,7 @@ import { listMyWorkTasks, workspaceToday } from "@/lib/work-data";
 import { isOverdue, projectColorClass, type WorkTaskPriority, type WorkTaskStatus } from "@/lib/work";
 import { cn } from "@/lib/utils";
 import { PriorityLabel, WorkStatusPill, formatDay } from "@/components/work/work-status";
-import { TaskCheck } from "@/components/work/task-update-dialog";
+import { TaskCheck, TaskUpdateButton } from "@/components/work/task-update-dialog";
 
 // My tasks in this workspace: open, assigned to me, soonest due first.
 export default async function MyWorkTasksPage() {
@@ -46,6 +46,7 @@ export default async function MyWorkTasksPage() {
                     {t.dueDate ? (overdue ? `Overdue · ${formatDay(t.dueDate)}` : formatDay(t.dueDate)) : "No due date"}
                   </span>
                 </Link>
+                <TaskUpdateButton className="mr-3" task={{ id: t.id, title: t.title, status: t.status, clientCanSee: t.clientVisible && t.project.clientVisible }} />
               </li>
             );
           })}
