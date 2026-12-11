@@ -26,7 +26,8 @@ const formatTime = (d: Date, timeZone: string | null) =>
 
 // The managing company's side of docs/workspace-tasks-plan.md, Phase 1:
 // which of its people work in which client workspace. Admins see every
-// workspace it manages; account managers only theirs, and add staff only.
+// workspace it manages; managers too, but add staff only, like account
+// managers, who see only theirs.
 export default async function ClientWorkspacesPage({ searchParams }: { searchParams: Promise<{ w?: string }> }) {
   await blockCaregiverRoute();
   const session = await requireSession();
@@ -65,7 +66,10 @@ export default async function ClientWorkspacesPage({ searchParams }: { searchPar
             Assigned people switch between workspaces from the menu at the top of the sidebar — one sign-in, no extra
             passwords. The client can see who is assigned but can&apos;t remove them.
           </p>
-          <p>Account managers can add and remove staff for the workspaces they manage. Only admins add managers.</p>
+          <p>
+            Managers see every client workspace; account managers see the ones they manage. Both can add and remove staff and add checklists. Only
+            admins add managers and account managers, or link a workspace to a client.
+          </p>
         </PageInfoButton>
         {checklists && (
           <Button variant="outline" size="sm" className="ml-auto" nativeButton={false} render={<Link href="/client-workspaces/progress" />}>

@@ -5,10 +5,12 @@ import { forgetOrg } from "@/lib/tenant";
 import { consumeAuthToken } from "@/lib/auth-tokens";
 import {
   assignToWorkspace,
+  canManageAnyWorkspace,
   endAssignment,
   endAssignmentsForHomeUser,
   listAssignments,
   listManagedWorkspaces,
+  setWorkspaceClient,
   setWorkspaceSetup,
   type AssignmentActor,
 } from "@/lib/workspace-assignments";
@@ -60,6 +62,20 @@ describe("assigning people to client workspaces", () => {
     // Plain staff with no account-manager role: none.
     expect(await listManagedWorkspaces(manager)).toEqual([]);
     await expect(assignToWorkspace(admin, { orgId: OTHER.id, homeUserId: vaId, role: "STAFF", canAssign: false })).rejects.toThrow(/managed by yours/);
+  });
+
+  it("a Manager sees every workspace the org manages, with an account manager's powers", async () => {
+    const mgrUser = await tenantDb(HOME.id).user.create({ data: { name: "Meg Manager", email: "meg@home.test", passwordHash: "x", role: "MANAGER" } });
+    const meg: AssignmentActor = { userId: mgrUser.id, orgId: HOME.id, role: "MANAGER", name: "Meg Manager" };
+    // No assignment anywhere, yet every managed workspace (and only those).
+    expect(await canManageAnyWorkspace(meg)).toBe(true);
+    expect((await listManagedWorkspaces(meg)).map((w) => [w.slug, w.level])).toEqual([[CLIENT.slug, "accountManager"]]);
+    // Staff only: no managers, no account managers, no linking.
+    await expect(assignToWorkspace(meg, { orgId: CLIENT.id, homeUserId: va2Id, role: "MANAGER", canAssign: false })).rejects.toThrow(/only assign staff/);
+    await expect(assignToWorkspace(meg, { orgId: CLIENT.id, homeUserId: va2Id, role: "STAFF", canAssign: true })).rejects.toThrow(/only assign staff/);
+    await expect(setWorkspaceClient(meg, CLIENT.id, null)).rejects.toThrow(/Only admins/);
+    await expect(assignToWorkspace(meg, { orgId: OTHER.id, homeUserId: va2Id, role: "STAFF", canAssign: false })).rejects.toThrow(/managed by yours/);
+    await tenantDb(HOME.id).user.update({ where: { id: mgrUser.id }, data: { active: false } });
   });
 
   it("an admin names an account manager, who can then assign staff only", async () => {

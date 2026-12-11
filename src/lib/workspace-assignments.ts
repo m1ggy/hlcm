@@ -18,8 +18,9 @@ import { normalizePhone } from "@/lib/form-logic";
 // client's own admins can't edit or remove it.
 //
 // Who may assign: the managing workspace's OWNER / ADMIN / DEVELOPER, for
-// every workspace it manages, and account managers (an assignment with
-// canAssign) for the workspaces they manage — staff only.
+// every workspace it manages; its MANAGERs, for every workspace it manages,
+// staff only; and account managers (an assignment with canAssign) for the
+// workspaces they manage, staff only.
 //
 // Cross-org by nature, so this uses the system client (see the ESLint
 // allowlist). Callers pass the signed-in actor from their own session.
@@ -48,6 +49,11 @@ export function isWorkspaceAdmin(role: string | null | undefined) {
   return role === "OWNER" || role === "DEVELOPER" || role === "ADMIN";
 }
 
+/** MANAGER of the managing workspace: every client workspace, with an account manager's powers (staff only). */
+function managesEveryWorkspace(role: string | null | undefined) {
+  return role === "MANAGER";
+}
+
 type Access = { org: { id: string; slug: string; name: string }; level: "admin" | "accountManager" };
 
 async function accessTo(actor: AssignmentActor, orgId: string): Promise<Access> {
@@ -57,6 +63,7 @@ async function accessTo(actor: AssignmentActor, orgId: string): Promise<Access> 
   });
   if (!org || org.managedByOrgId !== actor.orgId) throw new UserFacingError("That workspace isn't managed by yours");
   if (actor.viaPlatform || isWorkspaceAdmin(actor.role)) return { org, level: "admin" };
+  if (managesEveryWorkspace(actor.role)) return { org, level: "accountManager" };
   const mine = await prisma.workspaceAssignment.findFirst({
     where: { homeUserId: actor.userId, orgId, active: true, canAssign: true },
     select: { id: true },
@@ -78,13 +85,13 @@ export type ManagedWorkspace = {
   linkedClientId: string | null;
 };
 
-/** The workspaces `actor` may assign people to: all of their org's for admins, else the ones they're account manager of. */
+/** The workspaces `actor` may assign people to: all of their org's for admins and managers, else the ones they're account manager of. */
 export async function listManagedWorkspaces(actor: AssignmentActor): Promise<ManagedWorkspace[]> {
   const admin = isWorkspaceAdmin(actor.role);
   const orgs = await prisma.organization.findMany({
     where: {
       managedByOrgId: actor.orgId,
-      ...(admin ? {} : { assignmentsIn: { some: { homeUserId: actor.userId, active: true, canAssign: true } } }),
+      ...(admin || managesEveryWorkspace(actor.role) ? {} : { assignmentsIn: { some: { homeUserId: actor.userId, active: true, canAssign: true } } }),
     },
     orderBy: { name: "asc" },
     select: {
@@ -102,7 +109,8 @@ export async function listManagedWorkspaces(actor: AssignmentActor): Promise<Man
 
 /** Whether `actor` should see the Client workspaces page at all. */
 export async function canManageAnyWorkspace(actor: AssignmentActor): Promise<boolean> {
-  const where = isWorkspaceAdmin(actor.role)
+  const where =
+    isWorkspaceAdmin(actor.role) || managesEveryWorkspace(actor.role)
     ? { managedByOrgId: actor.orgId }
     : { managedByOrgId: actor.orgId, assignmentsIn: { some: { homeUserId: actor.userId, active: true, canAssign: true } } };
   return (await prisma.organization.count({ where })) > 0;
