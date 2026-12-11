@@ -347,8 +347,10 @@ export async function deleteBreakDeduction(id: string) {
 
 // --- Admin corrections: shared guards --------------------------------------
 
-// Stands in for "still open" when checking an open session for overlaps.
-const FAR_FUTURE = new Date(8.64e15);
+// Stands in for "still open" when checking an open session for overlaps: the
+// latest instant Prisma accepts (JavaScript's own maximum date, year 275760,
+// is rejected, which broke editing anyone still clocked in).
+const FAR_FUTURE = new Date("9999-12-31T23:59:59.999Z");
 
 /**
  * Refuses a change that would put two pieces of time on top of each other
