@@ -59,6 +59,9 @@ export function TaskDetailDialog({
   hasReviewer,
   assignableUsers,
   isCaregiver,
+  open: openProp,
+  onOpenChange,
+  hideTrigger,
 }: {
   taskId: string;
   label: string;
@@ -76,9 +79,21 @@ export function TaskDetailDialog({
   // regardless of what this prop is set to, so this only controls what
   // the dialog offers to edit, not what's actually permitted.
   isCaregiver?: boolean;
+  // Controlled use: a table opens the sheet from its own row (task name,
+  // notes cell) instead of the built-in expand button (hideTrigger).
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
 }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  // Either side can open it (deep link ?task= sets the local state); closing
+  // clears both through setOpen.
+  const open = openState || !!openProp;
+  function setOpen(next: boolean) {
+    setOpenState(next);
+    onOpenChange?.(next);
+  }
   const [isSaving, startTransition] = useTransition();
 
   const [localLabel, setLocalLabel] = useState(label);
@@ -104,7 +119,7 @@ export function TaskDetailDialog({
   const linkedTaskId = useSearchParams().get("task");
   useEffect(() => {
     if (linkedTaskId !== taskId) return;
-    const timer = setTimeout(() => setOpen(true), 0);
+    const timer = setTimeout(() => setOpenState(true), 0);
     return () => clearTimeout(timer);
   }, [linkedTaskId, taskId]);
 
@@ -199,13 +214,15 @@ export function TaskDetailDialog({
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger
-        render={
-          <Button variant="ghost" size="icon-sm" title="Expand task">
-            <Expand className="size-3.5" />
-          </Button>
-        }
-      />
+      {!hideTrigger && (
+        <SheetTrigger
+          render={
+            <Button variant="ghost" size="icon-sm" title="Expand task">
+              <Expand className="size-3.5" />
+            </Button>
+          }
+        />
+      )}
       <SheetContent
         side="right"
         className="w-full sm:max-w-none data-[side=right]:w-full data-[side=right]:sm:max-w-none"

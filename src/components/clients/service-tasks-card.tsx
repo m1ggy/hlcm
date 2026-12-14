@@ -30,6 +30,7 @@ import {
 import { TaskStatusSelect } from "@/components/tasks/task-status-select";
 import { TaskPriorityBadge } from "@/components/tasks/task-priority-badge";
 import { NewStandaloneTaskDialog } from "@/components/tasks/new-standalone-task-dialog";
+import { TaskDetailDialog } from "@/components/tasks/task-detail-dialog";
 
 export type ServiceTask = {
   id: string;
@@ -38,6 +39,7 @@ export type ServiceTask = {
   status: TaskStatusValue;
   priority: TaskPriorityValue | null;
   dueDate: Date | null;
+  blockedReason?: string | null;
   assignedUsers: { id: string; name: string }[];
   clientService?: { id: string; name: string } | null;
 };
@@ -68,13 +70,16 @@ function TaskRow({
   clientId,
   showService,
   isAdmin,
+  assignableUsers,
 }: {
   task: ServiceTask;
   clientId: string;
   showService: boolean;
   isAdmin: boolean;
+  assignableUsers: { id: string; name: string }[];
 }) {
   const [status, setStatus] = useState(task.status);
+  const [detailOpen, setDetailOpen] = useState(false);
   const router = useRouter();
   const { isPending, save } = useTaskUpdate(task.id);
   const [isArchiving, startArchive] = useTransition();
@@ -94,7 +99,26 @@ function TaskRow({
           aria-label={`Mark "${task.label}" ${status === "COMPLETED" ? "not done" : "done"}`}
         />
       </TableCell>
-      <TableCell className={`font-medium ${status === "COMPLETED" ? "line-through" : ""}`}>{task.label}</TableCell>
+      <TableCell className={`font-medium ${status === "COMPLETED" ? "line-through" : ""}`}>
+        <button type="button" onClick={() => setDetailOpen(true)} className="text-left hover:text-primary hover:underline">
+          {task.label}
+        </button>
+        <TaskDetailDialog
+          taskId={task.id}
+          label={task.label}
+          description={task.description}
+          status={status}
+          dueDate={task.dueDate}
+          blockedReason={task.blockedReason ?? null}
+          assignedUserIds={task.assignedUsers.map((u) => u.id)}
+          reviewerIds={[]}
+          hasReviewer={false}
+          assignableUsers={assignableUsers}
+          open={detailOpen}
+          onOpenChange={setDetailOpen}
+          hideTrigger
+        />
+      </TableCell>
       {showService && (
         <TableCell>
           {task.clientService ? (
@@ -114,8 +138,15 @@ function TaskRow({
       <TableCell>
         <TaskPriorityBadge priority={task.priority} />
       </TableCell>
-      <TableCell className="max-w-[16rem] truncate text-muted-foreground" title={task.description ?? undefined}>
-        {task.description || "—"}
+      <TableCell className="max-w-[16rem] text-muted-foreground">
+        <button
+          type="button"
+          onClick={() => setDetailOpen(true)}
+          className="block w-full truncate text-left hover:text-foreground"
+          title={task.description ? "Open task to read or copy the full notes" : "Open task"}
+        >
+          {task.description || "—"}
+        </button>
       </TableCell>
       <TableCell>
         <DropdownMenu>
@@ -250,7 +281,14 @@ export function ServiceTasksCard({
                 </TableRow>
               )}
               {visible.map((task) => (
-                <TaskRow key={task.id} task={task} clientId={clientId} showService={showService} isAdmin={isAdmin} />
+                <TaskRow
+                  key={task.id}
+                  task={task}
+                  clientId={clientId}
+                  showService={showService}
+                  isAdmin={isAdmin}
+                  assignableUsers={assignableUsers}
+                />
               ))}
             </TableBody>
           </Table>
