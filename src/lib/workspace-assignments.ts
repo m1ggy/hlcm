@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { systemPrisma as prisma } from "@/lib/prisma";
 import { runAsTenant } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
-import { forgetOrg } from "@/lib/tenant";
+import { forgetOrg, updateWorkSummarySettings } from "@/lib/tenant";
 import { UserFacingError } from "@/lib/user-facing-error";
 import { normalizePhone } from "@/lib/form-logic";
 
@@ -353,13 +353,16 @@ export async function saveClientTextSignup(actor: AssignmentActor, input: Client
   if (raw && !phone) throw new UserFacingError("Enter a valid mobile number, like (555) 123-4567");
 
   const signingUp = input.enabled && !person.smsDailyUpdates;
+  // Signing someone up turns the workspace's evening text on too, so nobody
+  // has to go into the workspace's This week settings for it (it only ever
+  // goes to the people signed up).
+  let turnOnForWorkspace = false;
   if (input.enabled) {
     if (!phone) throw new UserFacingError("Add their mobile number to send the evening text");
     if (signingUp) {
       const settings = await prisma.organization.findUniqueOrThrow({ where: { id: org.id }, select: { kind: true, workDailyText: true } });
-      if (settings.kind !== "TASKS" || !settings.workDailyText) {
-        throw new UserFacingError("Turn on the evening text in the workspace's This week settings first");
-      }
+      if (settings.kind !== "TASKS") throw new UserFacingError("The evening text is only for client task workspaces");
+      turnOnForWorkspace = !settings.workDailyText;
       if (person.smsOptedOutAt) {
         throw new UserFacingError("They replied STOP to our texts. Only they can turn texts back on, from their Settings page");
       }
@@ -369,12 +372,14 @@ export async function saveClientTextSignup(actor: AssignmentActor, input: Client
 
   if (phone === person.phone && input.enabled === person.smsDailyUpdates) return;
   await prisma.user.update({ where: { id: person.id }, data: { phone, smsDailyUpdates: input.enabled } });
+  if (turnOnForWorkspace) await updateWorkSummarySettings(org.id, { workDailyText: true });
 
   const detail = {
     workspace: org.slug,
     phone,
     eveningText: input.enabled,
     ...(signingUp && { consent: "Confirmed by the managing company that this person agreed to the evening text" }),
+    ...(turnOnForWorkspace && { workspaceEveningText: "turned on" }),
   };
   await auditBoth(actor, org, person.id, signingUp ? "sms_consent" : "client_contact_updated", detail);
 }

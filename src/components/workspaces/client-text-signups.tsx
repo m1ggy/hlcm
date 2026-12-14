@@ -14,11 +14,13 @@ import { Badge } from "@/components/ui/badge";
 // evening text, set by the managing company with the person's consent
 // (src/lib/workspace-assignments.ts, saveClientTextSignup).
 
-function PersonRow({ orgId, person, dailyTextOn }: { orgId: string; person: ClientPerson; dailyTextOn: boolean }) {
+function PersonRow({ orgId, person }: { orgId: string; person: ClientPerson }) {
   const [phone, setPhone] = useState(person.phone ?? "");
   const [enabled, setEnabled] = useState(person.smsDailyUpdates);
   const [consent, setConsent] = useState(false);
   const [saved, setSaved] = useState({ phone: person.phone ?? "", enabled: person.smsDailyUpdates });
+  // Typing a first number ticks the evening text, unless it was unticked by hand.
+  const [touched, setTouched] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   const signingUp = enabled && !saved.enabled;
@@ -39,7 +41,7 @@ function PersonRow({ orgId, person, dailyTextOn }: { orgId: string; person: Clie
         }
         setSaved({ phone, enabled });
         setConsent(false);
-        toast.success(`Saved ${person.name}`);
+        toast.success(signingUp ? `Saved ${person.name}. They'll get the evening text.` : `Saved ${person.name}`);
       } catch (error) {
         toast.error(unexpectedErrorMessage(error, "Couldn't save"));
       }
@@ -58,7 +60,10 @@ function PersonRow({ orgId, person, dailyTextOn }: { orgId: string; person: Clie
           inputMode="tel"
           aria-label={`Mobile number for ${person.name}`}
           value={phone}
-          onChange={(e) => setPhone(e.target.value)}
+          onChange={(e) => {
+            setPhone(e.target.value);
+            if (!touched && !saved.phone.trim() && !saved.enabled && !person.optedOut) setEnabled(e.target.value.trim() !== "");
+          }}
           placeholder="(555) 123-4567"
           className="w-44"
         />
@@ -67,11 +72,11 @@ function PersonRow({ orgId, person, dailyTextOn }: { orgId: string; person: Clie
             Replied STOP
           </Badge>
         ) : (
-          <label className={`flex items-center gap-2 text-sm ${!dailyTextOn && !saved.enabled ? "opacity-50" : ""}`}>
+          <label className="flex items-center gap-2 text-sm">
             <Checkbox
               checked={enabled}
-              disabled={!dailyTextOn && !saved.enabled}
               onCheckedChange={(c) => {
+                setTouched(true);
                 setEnabled(c === true);
                 if (c !== true) setConsent(false);
               }}
@@ -84,7 +89,7 @@ function PersonRow({ orgId, person, dailyTextOn }: { orgId: string; person: Clie
         </Button>
       </div>
       {signingUp && (
-        <label className="flex items-start gap-2 text-sm">
+        <label className="flex items-start gap-2 rounded-md bg-muted/60 px-2 py-1.5 text-sm">
           <Checkbox className="mt-0.5" checked={consent} onCheckedChange={(c) => setConsent(c === true)} />
           <span>They agreed to get these texts at this number. They can reply STOP at any time.</span>
         </label>
@@ -98,12 +103,11 @@ export function ClientTextSignups({ orgId, people, dailyTextOn }: { orgId: strin
     <div>
       {!dailyTextOn && (
         <p className="mb-2 text-sm text-muted-foreground">
-          The evening text is off for this workspace. A manager turns it on in the settings on its This week page; you can
-          still save numbers now.
+          The evening text isn&apos;t on for this workspace yet. Signing someone up below turns it on.
         </p>
       )}
       {people.map((p) => (
-        <PersonRow key={p.id} orgId={orgId} person={p} dailyTextOn={dailyTextOn} />
+        <PersonRow key={p.id} orgId={orgId} person={p} />
       ))}
       {people.length === 0 && <p className="text-sm text-muted-foreground">The client hasn&apos;t added anyone yet.</p>}
     </div>
