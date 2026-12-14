@@ -10,7 +10,7 @@ import { UserFacingError } from "@/lib/user-facing-error";
 import { toActionResult } from "@/lib/action-result";
 import { MAX_FILE_BYTES, cleanFileDescription, fileTooLargeMessage } from "@/lib/file-limits";
 import { resolveClientServiceId } from "@/lib/client-services";
-import { cleanFileName, resolveFolderId, LIBRARY_ID } from "@/lib/file-folders";
+import { cleanFileName, resolveFolderId, LIBRARY_ID, versionAuditTarget } from "@/lib/file-folders";
 import { requireLibraryAccess } from "@/lib/workspace-library";
 import { trashFiles } from "@/lib/file-trash";
 
@@ -542,8 +542,7 @@ async function uploadNewFileVersionImpl(fileId: string, formData: FormData) {
     }),
   ] as const);
 
-  const entityType = asset.applicationId ? "Application" : asset.clientId ? "Client" : "Task";
-  const entityId = asset.applicationId ?? asset.clientId ?? asset.taskId!;
+  const { entityType, entityId } = versionAuditTarget(asset);
   await recordAudit({
     entityType,
     entityId,
@@ -603,8 +602,7 @@ async function revertFileVersionImpl(fileId: string, versionId: string) {
     }),
   ] as const);
 
-  const entityType = asset.applicationId ? "Application" : asset.clientId ? "Client" : "Task";
-  const entityId = asset.applicationId ?? asset.clientId ?? asset.taskId!;
+  const { entityType, entityId } = versionAuditTarget(asset);
   await recordAudit({
     entityType,
     entityId,

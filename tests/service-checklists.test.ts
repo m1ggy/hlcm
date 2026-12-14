@@ -18,7 +18,7 @@ import {
   updateChecklistTemplate,
 } from "@/lib/service-checklists";
 import { notificationPath } from "@/lib/notifications";
-import { liveTaskFolders, pickUploadFolder } from "@/lib/file-folders";
+import { liveTaskFolders, pickUploadFolder, versionAuditTarget } from "@/lib/file-folders";
 
 // Service checklists (docs/service-checklists-plan.md, Phase 1): templates in
 // the managing company, "Add checklist" into a client workspace, the
@@ -454,5 +454,14 @@ describe("tasks linked to folders", () => {
     expect(pickUploadFolder(live, "gone")).toBe("a");
     expect(pickUploadFolder(live, "none")).toBe("a");
     expect(pickUploadFolder([], "b")).toBeNull();
+  });
+
+  it("logs a new version of a file in Files against the library, not a null task", () => {
+    const base = { id: "f1", library: false, applicationId: null, clientId: null, taskId: null, workTaskId: null };
+    expect(versionAuditTarget({ ...base, library: true, workTaskId: "wt1" })).toEqual({ entityType: "WorkspaceLibrary", entityId: "workspace" });
+    expect(versionAuditTarget({ ...base, workTaskId: "wt1" })).toEqual({ entityType: "WorkTask", entityId: "wt1" });
+    expect(versionAuditTarget({ ...base, clientId: "c1" })).toEqual({ entityType: "Client", entityId: "c1" });
+    expect(versionAuditTarget({ ...base, taskId: "t1" })).toEqual({ entityType: "Task", entityId: "t1" });
+    expect(versionAuditTarget(base)).toEqual({ entityType: "FileAsset", entityId: "f1" });
   });
 });

@@ -408,3 +408,19 @@ export async function liveTaskFolders(folderIds: string[]): Promise<{ id: string
 export function pickUploadFolder(live: { id: string }[], picked: unknown): string | null {
   return (live.find((f) => f.id === picked) ?? live[0])?.id ?? null;
 }
+
+/**
+ * Where a new or reverted version is logged. Library files (the workspace's
+ * Files page, including checklist task uploads filed there) have no
+ * application, client or licensing task: logging them under a null id threw
+ * after the version had already been saved.
+ */
+export function versionAuditTarget(asset: { id: string; library: boolean; applicationId: string | null; clientId: string | null; taskId: string | null; workTaskId: string | null }) {
+  if (asset.applicationId) return { entityType: "Application", entityId: asset.applicationId };
+  if (asset.clientId) return { entityType: "Client", entityId: asset.clientId };
+  if (asset.taskId) return { entityType: "Task", entityId: asset.taskId };
+  if (asset.library) return { entityType: "WorkspaceLibrary", entityId: LIBRARY_ID };
+  if (asset.workTaskId) return { entityType: "WorkTask", entityId: asset.workTaskId };
+  return { entityType: "FileAsset", entityId: asset.id };
+}
+
