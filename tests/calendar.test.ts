@@ -135,7 +135,7 @@ describe("calendar dates", () => {
 describe("layers", () => {
   it("depend on the workspace and role", () => {
     expect(layersFor(va)).toEqual(["events", "tasks", "work", "meetings", "deadlines"]);
-    expect(layersFor(manager)).toEqual(["events", "tasks", "work", "meetings", "deadlines", "visits"]);
+    expect(layersFor(manager)).toEqual(["events", "tasks", "work", "meetings", "deadlines", "visits", "invoices"]);
     expect(layersFor({ ...manager, orgKind: "TASKS", isAssigned: true })).toEqual(["events", "work"]);
     expect(layersFor({ ...manager, orgKind: "TASKS", isAssigned: true, careEnabled: true })).toEqual(["events", "work", "visits"]);
     expect(layersFor(accountant)).toContain("invoices");
@@ -193,6 +193,11 @@ describe("calendarItems", () => {
     expect(theirs).toEqual([]);
     const staff = await inOrg(() => calendarItems(va, { ...WEEK, layers: ["invoices"] }));
     expect(staff).toEqual([]);
+    expect(mine[0].href).toMatch(/^\/invoices\//);
+    // A manager sees them too, but opens the client: invoices stay accountant-only.
+    const managers = await inOrg(() => calendarItems(manager, { ...WEEK, layers: ["invoices"] }));
+    expect(managers).toHaveLength(1);
+    expect(managers[0].href).toMatch(/^\/clients\//);
   });
 
   it("a single day finds a project task spanning it", async () => {

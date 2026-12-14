@@ -53,7 +53,8 @@ export function layersFor(actor: CalendarActor): CalendarLayer[] {
   if (work) layers.push("work");
   layers.push("meetings", "deadlines");
   if (visits) layers.push("visits");
-  if (canAccessInvoices(actor.role)) layers.push("invoices");
+  // Managers see when invoices fall due too, but only invoice roles open them.
+  if (canAccessInvoices(actor.role) || isManagement(actor.role)) layers.push("invoices");
   return layers;
 }
 
@@ -135,7 +136,7 @@ export async function calendarItems(
           return visitShifts(actor, who, opts.from, opts.to, instants.from, instants.to);
         case "invoices":
           // Invoices belong to the company, not a person: not on a teammate's calendar.
-          return who === null || who === actor.userId ? invoices(dayFrom, dayTo, toDateInputValue(new Date(), actor.timeZone)) : Promise.resolve([]);
+          return who === null || who === actor.userId ? invoices(dayFrom, dayTo, toDateInputValue(new Date(), actor.timeZone), canAccessInvoices(actor.role)) : Promise.resolve([]);
       }
     }),
   );
@@ -395,7 +396,7 @@ async function visitShifts(actor: CalendarActor, who: string | null, fromDay: st
   return items;
 }
 
-async function invoices(from: Date, to: Date, today: string): Promise<CalendarItem[]> {
+async function invoices(from: Date, to: Date, today: string, canOpen: boolean): Promise<CalendarItem[]> {
   // Every open invoice, then one entry per installment in range: a retainer
   // added ahead of time sits on its own date, not the invoice's.
   const rows = await db.invoice.findMany({
@@ -410,7 +411,7 @@ async function invoices(from: Date, to: Date, today: string): Promise<CalendarIt
       amountPaid: true,
       issueDate: true,
       dueDate: true,
-      client: { select: { name: true, businessName: true } },
+      client: { select: { id: true, name: true, businessName: true } },
       lineItems: { select: { id: true, quantity: true, unitPrice: true, lineDate: true }, orderBy: { sortOrder: "asc" } },
       payments: { select: { amount: true, lineItemId: true } },
     },
@@ -432,7 +433,8 @@ async function invoices(from: Date, to: Date, today: string): Promise<CalendarIt
           allDay: true,
           start: inst.day,
           end: null,
-          href: `/invoices/${i.id}`,
+          // Invoices are accountant-only (rbac.ts): a manager opens the client.
+          href: canOpen ? `/invoices/${i.id}` : `/clients/${i.client.id}`,
           joinUrl: null,
           people: [],
           status: overdue ? "Overdue" : inst.day > today ? "Upcoming" : i.status === "PARTIALLY_PAID" ? "Partially paid" : "Due",

@@ -944,7 +944,8 @@ function ItemSheet({
                 </Button>
               ) : (
                 <Button variant="outline" render={<Link href={i.href} />} nativeButton={false}>
-                  <ExternalLink /> Open
+                  {/* A manager can't open invoices (accountant-only): theirs goes to the client. */}
+                  <ExternalLink /> {i.layer === "invoices" && i.href.startsWith("/clients/") ? "Open client" : "Open"}
                 </Button>
               )}
             </div>
