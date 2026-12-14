@@ -107,16 +107,6 @@ function buildStaffSteps(role: string | undefined): TourStep[] {
     } satisfies TourStep,
     {
       data: { path: "/applications" },
-      element: '[data-tour="nav-client-work"]',
-      popover: {
-        title: "Client work",
-        description: "Your open tasks in every client workspace you're assigned to, in one list. Click one to open it in that workspace.",
-        side: "right",
-      },
-      ...optional,
-    } satisfies TourStep,
-    {
-      data: { path: "/applications" },
       element: '[data-tour="nav-eod"]',
       popover: {
         title: "End of day",
@@ -175,7 +165,7 @@ function buildStaffSteps(role: string | undefined): TourStep[] {
       element: '[data-tour="nav-client-workspaces"]',
       popover: {
         title: "Client workspaces",
-        description: "Each client company you do task work for has its own workspace. Assign people to them here; account managers can assign staff to the ones they run.",
+        description: "Each client company you do task work for has its own workspace. Everything about them is here: your open tasks in them, their checklist progress, and (for managers) who's assigned, their people's phone numbers and a button to open each one.",
         side: "right",
       },
       ...optional,

@@ -1,3 +1,5 @@
+import { ClientWorkspacesHeader } from "@/components/workspaces/client-workspaces-tabs";
+import { canManageAnyWorkspace } from "@/lib/workspace-assignments";
 import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/rbac";
 import { listMyWorkEverywhere } from "@/lib/work-everywhere";
@@ -12,20 +14,22 @@ import { ClientWorkList } from "@/components/work/client-work-list";
 export default async function ClientWorkPage() {
   const session = await requireSession();
   if (session.user.isAssigned) redirect("/work/my"); // a linked account: this is a client workspace
-  const [groups, timeZone, timer] = await Promise.all([listMyWorkEverywhere(session.user.id), currentWorkspaceTimezone(), getMyOpenTaskTimer()]);
+  const [groups, timeZone, timer, canManage] = await Promise.all([
+    listMyWorkEverywhere(session.user.id),
+    currentWorkspaceTimezone(),
+    getMyOpenTaskTimer(),
+    canManageAnyWorkspace({ userId: session.user.id, orgId: session.user.organizationId, role: session.user.role }),
+  ]);
   const today = toDateInputValue(new Date(), timeZone);
   const total = groups.reduce((n, g) => n + g.tasks.length, 0);
   const runningTimer = timer?.workTaskId ? { orgId: timer.orgId, workTaskId: timer.workTaskId } : null;
 
   return (
     <div className="max-w-4xl space-y-6">
-      <div>
-        <h1 className="font-heading text-2xl font-semibold tracking-tight">Client work</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Your open tasks in the client workspaces you&apos;re assigned to. Click a task to open it, start its timer, and tick it when it&apos;s done
-          to say what you did; it goes on your end-of-day report.
-        </p>
-      </div>
+      <ClientWorkspacesHeader current="mine" canManage={canManage}>
+        Your open tasks in the client workspaces you&apos;re assigned to. Click a task to open it, start its timer, and tick it when it&apos;s done to
+        say what you did; it goes on your end-of-day report.
+      </ClientWorkspacesHeader>
       {groups.length === 0 ? (
         <p className="rounded-xl border border-dashed px-6 py-12 text-center text-sm text-muted-foreground">You&apos;re not assigned to any client workspaces.</p>
       ) : total === 0 ? (

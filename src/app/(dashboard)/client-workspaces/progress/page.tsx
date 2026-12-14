@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
 import { db } from "@/lib/db";
 import { blockCaregiverRoute, requireSession } from "@/lib/rbac";
 import { checklistOverview } from "@/lib/service-checklists";
 import { NO_MOVEMENT_WORKING_DAYS } from "@/lib/checklist-outline";
 import { Card, CardContent } from "@/components/ui/card";
 import { ChecklistSummaryTable } from "@/components/workspaces/checklist-summary-table";
+import { ClientWorkspacesHeader } from "@/components/workspaces/client-workspaces-tabs";
 
 // Client progress (docs/service-checklists-plan.md, Phase 2b): every service
 // checklist across the client workspaces, for managers and up (all of them)
@@ -42,13 +42,9 @@ export default async function ClientProgressPage({ searchParams }: { searchParam
 
   return (
     <div className="space-y-6">
-      <div className="space-y-2">
-        <Link href="/client-workspaces" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          <ChevronLeft className="size-4" /> Client workspaces
-        </Link>
-        <h1 className="font-heading text-2xl font-semibold tracking-tight">Client progress</h1>
-        <p className="text-sm text-muted-foreground">Every service checklist in the client workspaces, with what moved this week and what needs a push.</p>
-      </div>
+      <ClientWorkspacesHeader current="progress" canManage>
+        Every service checklist in the client workspaces, with what moved this week and what needs a push.
+      </ClientWorkspacesHeader>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Stat label="Checklists" value={String(all.length)} />

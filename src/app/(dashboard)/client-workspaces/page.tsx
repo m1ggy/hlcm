@@ -18,6 +18,9 @@ import { Button } from "@/components/ui/button";
 import { LinkClientSelect } from "@/components/workspaces/link-client-select";
 import { WorkspaceListNav } from "@/components/workspaces/workspace-list-nav";
 import { RemoveChecklistButton } from "@/components/workspaces/remove-checklist-button";
+import { ClientWorkspacesHeader } from "@/components/workspaces/client-workspaces-tabs";
+import { OpenInWorkspace } from "@/components/workspaces/open-in-workspace";
+import { Phone, PhoneOff } from "lucide-react";
 
 const formatDate = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 const formatDay = (day: string) =>
@@ -56,28 +59,28 @@ export default async function ClientWorkspacesPage({ searchParams }: { searchPar
   const assignedIds = new Set(active.map((a) => a.homeUserId));
   const isAdmin = selected.level === "admin";
   const eveningTexts = evening?.texts ?? null;
+  const phoneCount = clientPeople?.people.filter((p) => p.phone?.trim()).length ?? 0;
+  const iAmAssigned = assignedIds.has(session.user.id);
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-1.5">
-        <h1 className="text-2xl font-semibold">Client workspaces</h1>
-        <PageInfoButton title="Client workspaces">
-          <p>Each client company has its own workspace. Assign your people to it so they can work on its projects and tasks.</p>
-          <p>
-            Assigned people switch between workspaces from the menu at the top of the sidebar — one sign-in, no extra
-            passwords. The client can see who is assigned but can&apos;t remove them.
-          </p>
-          <p>
-            Managers see every client workspace; account managers see the ones they manage. Both can add and remove staff and add checklists. Only
-            admins add managers and account managers, or link a workspace to a client.
-          </p>
-        </PageInfoButton>
-        {checklists && (
-          <Button variant="outline" size="sm" className="ml-auto" nativeButton={false} render={<Link href="/client-workspaces/progress" />}>
-            Client progress
-          </Button>
-        )}
-      </div>
+      <ClientWorkspacesHeader
+        current="workspaces"
+        canManage
+        info={
+          <PageInfoButton title="Client workspaces">
+            <p>Each client company has its own workspace. Assign your people to it so they can work on its projects and tasks.</p>
+            <p>
+              Open a workspace from here, or switch from the menu at the top of the sidebar — one sign-in, no extra passwords. The client can see who
+              is assigned but can&apos;t remove them.
+            </p>
+            <p>
+              Managers see every client workspace; account managers see the ones they manage. Both can add and remove staff, add checklists and save
+              the client&apos;s phone numbers. Only admins add managers and account managers, or link a workspace to a client.
+            </p>
+          </PageInfoButton>
+        }
+      />
       {!switchingAvailable() && (
         <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
           Assignments are saved, but switching into client workspaces starts once workspace addresses are turned on.
@@ -85,16 +88,24 @@ export default async function ClientWorkspacesPage({ searchParams }: { searchPar
       )}
       <div className="grid items-start gap-6 md:grid-cols-[16rem_minmax(0,1fr)]">
         <WorkspaceListNav
-          workspaces={workspaces.map((ws) => ({ id: ws.id, slug: ws.slug, name: ws.name, status: ws.status, assignedCount: ws.assignedCount }))}
+          workspaces={workspaces.map((ws) => ({
+            id: ws.id,
+            slug: ws.slug,
+            name: ws.name,
+            status: ws.status,
+            assignedCount: ws.assignedCount,
+            noPhone: ws.kind === "TASKS" && ws.phoneCount === 0,
+          }))}
           selectedId={selected.id}
         />
         <div className="min-w-0 space-y-6">
           <Card className="min-w-0">
-            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-              <div>
-                <CardTitle>{selected.name}</CardTitle>
+            <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <CardTitle className="text-lg">{selected.name}</CardTitle>
                 <p className="text-sm text-muted-foreground">
                   {selected.kind === "TASKS" ? "Tasks workspace" : "Full workspace"} · {active.length} assigned
+                  {clientPeople && ` · ${phoneCount} of ${clientPeople.people.length} ${clientPeople.people.length === 1 ? "person has" : "people have"} a phone number`}
                 </p>
                 {ourClients && (
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
@@ -107,6 +118,55 @@ export default async function ClientWorkspacesPage({ searchParams }: { searchPar
                     )}
                   </div>
                 )}
+              </div>
+              {switchingAvailable() &&
+                (iAmAssigned ? (
+                  <OpenInWorkspace slug={selected.slug} path="/work" className="w-auto rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+                    Open workspace
+                  </OpenInWorkspace>
+                ) : (
+                  <span className="text-xs text-muted-foreground">Assign yourself below to open it.</span>
+                ))}
+            </CardHeader>
+            {clientPeople && phoneCount === 0 && (
+              <CardContent>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+                  <span className="flex items-center gap-2">
+                    <PhoneOff className="size-4 shrink-0" aria-hidden />
+                    {clientPeople.people.length === 0
+                      ? `${selected.name} has nobody of their own yet, so there's no one to text.`
+                      : `Nobody at ${selected.name} has a phone number yet, so they can't get the evening text.`}
+                  </span>
+                  {clientPeople.people.length > 0 && (
+                    <Button size="sm" variant="outline" nativeButton={false} render={<a href="#people" />}>
+                      Add phone numbers
+                    </Button>
+                  )}
+                </div>
+              </CardContent>
+            )}
+          </Card>
+          {clientPeople && (
+            <Card id="people" className="min-w-0 scroll-mt-4">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Phone className="size-4 text-muted-foreground" aria-hidden /> People &amp; phone numbers
+                </CardTitle>
+                <p className="text-sm text-muted-foreground">
+                  {selected.name}&apos;s own people: their mobile numbers and the evening text update. Sign someone up only after they&apos;ve agreed to
+                  get texts.
+                </p>
+              </CardHeader>
+              <CardContent>
+                <ClientTextSignups key={selected.id} orgId={selected.id} people={clientPeople.people} dailyTextOn={clientPeople.dailyTextOn} />
+              </CardContent>
+            </Card>
+          )}
+          <Card className="min-w-0">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle>Our team there</CardTitle>
+                <p className="text-sm text-muted-foreground">Who from our side works in {selected.name}&apos;s workspace.</p>
               </div>
               <AssignStaffDialog
                 orgId={selected.id}
@@ -227,19 +287,6 @@ export default async function ClientWorkspacesPage({ searchParams }: { searchPar
                     </TableBody>
                   </Table>
                 )}
-              </CardContent>
-            </Card>
-          )}
-          {clientPeople && (
-            <Card className="min-w-0">
-              <CardHeader>
-                <CardTitle>{selected.name}&apos;s people</CardTitle>
-                <p className="text-sm text-muted-foreground">
-                  Mobile numbers and the evening text update. Sign someone up only after they&apos;ve agreed to get texts.
-                </p>
-              </CardHeader>
-              <CardContent>
-                <ClientTextSignups key={selected.id} orgId={selected.id} people={clientPeople.people} dailyTextOn={clientPeople.dailyTextOn} />
               </CardContent>
             </Card>
           )}

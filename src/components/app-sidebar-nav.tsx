@@ -13,7 +13,7 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 
-type NavLink = { href: string; label: string; icon: LucideIcon; tour: string };
+type NavLink = { href: string; label: string; icon: LucideIcon; tour: string; /** Other pages it stays highlighted on. */ also?: string[] };
 type NavGroup = { label?: string; links: NavLink[] };
 
 // The main workspace's menu, in sections so licensing work, the general
@@ -140,7 +140,17 @@ export function AppSidebarNav({
   } else {
     // Projects and tasks (docs/workspace-tasks-plan.md): general work, not licensing.
     const tasks: NavLink[] = [{ href: "/work", label: "Projects & tasks", icon: KanbanSquare, tour: "nav-work" }];
-    if (showClientWork) tasks.push({ href: "/client-work", label: "Client work", icon: Building2, tour: "nav-client-work" });
+    // One way into client workspaces (docs/service-checklists-plan.md): its
+    // page has tabs for the workspaces themselves, progress and my tasks there.
+    if (showClientWorkspaces || showClientWork) {
+      tasks.push({
+        href: showClientWorkspaces ? "/client-workspaces" : "/client-work",
+        label: "Client workspaces",
+        icon: Building2,
+        tour: "nav-client-workspaces",
+        also: ["/client-workspaces", "/client-work"],
+      });
+    }
     // End-of-day reports (docs/client-portal-eod-plan.md, Phase C).
     tasks.push({ href: "/eod", label: "End of day", icon: NotebookPen, tour: "nav-eod" });
     // The staff guide to client workspaces, tasks and EOD (docs/staff-guide.md).
@@ -156,7 +166,6 @@ export function AppSidebarNav({
     money.splice(1, 0, ...activity);
 
     const general: NavLink[] = [];
-    if (showClientWorkspaces) general.push({ href: "/client-workspaces", label: "Client workspaces", icon: Building2, tour: "nav-client-workspaces" });
     general.push({ href: "/account", label: "Settings", icon: Settings, tour: "nav-settings" });
     if (isAdmin) general.push({ href: "/admin", label: "Admin", icon: UserCog, tour: "nav-admin" });
 
@@ -173,7 +182,9 @@ export function AppSidebarNav({
   // The longest matching link is the active one, across every section.
   const all = groups.flatMap((g) => g.links);
   const matches = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
-  const activeHref = all.filter((l) => matches(l.href)).sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  const activeHref = all
+    .flatMap((l) => [l.href, ...(l.also ?? [])].filter(matches).map((m) => ({ href: l.href, length: m.length })))
+    .sort((a, b) => b.length - a.length)[0]?.href;
 
   return (
     <>

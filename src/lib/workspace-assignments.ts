@@ -83,7 +83,13 @@ export type ManagedWorkspace = {
   assignedCount: number;
   /** The managing company's Client record for this workspace, if linked. */
   linkedClientId: string | null;
+  /** The client's own people (as on the people card) and how many have a mobile number. */
+  peopleCount: number;
+  phoneCount: number;
 };
+
+// The client's own people: the ones on the people card (listClientPeople).
+const CLIENT_PEOPLE = { active: true, isSupport: false, assignedFromUserId: null, role: { not: "CAREGIVER" as const } };
 
 /** The workspaces `actor` may assign people to: all of their org's for admins and managers, else the ones they're account manager of. */
 export async function listManagedWorkspaces(actor: AssignmentActor): Promise<ManagedWorkspace[]> {
@@ -104,7 +110,21 @@ export async function listManagedWorkspaces(actor: AssignmentActor): Promise<Man
       _count: { select: { assignmentsIn: { where: { active: true } } } },
     },
   });
-  return orgs.map(({ _count, ...org }) => ({ ...org, level: admin ? "admin" : "accountManager", assignedCount: _count.assignmentsIn }));
+  const ids = orgs.map((o) => o.id);
+  const [people, phones] = await Promise.all([
+    prisma.user.groupBy({ by: ["organizationId"], where: { organizationId: { in: ids }, ...CLIENT_PEOPLE }, _count: { _all: true } }),
+    prisma.user.groupBy({ by: ["organizationId"], where: { organizationId: { in: ids }, ...CLIENT_PEOPLE, AND: [{ phone: { not: null } }, { phone: { not: "" } }] }, _count: { _all: true } }),
+  ]);
+  const count = (rows: { organizationId: string; _count: { _all: number } }[]) => new Map(rows.map((r) => [r.organizationId, r._count._all]));
+  const peopleBy = count(people);
+  const phonesBy = count(phones);
+  return orgs.map(({ _count, ...org }) => ({
+    ...org,
+    level: admin ? "admin" : "accountManager",
+    assignedCount: _count.assignmentsIn,
+    peopleCount: peopleBy.get(org.id) ?? 0,
+    phoneCount: phonesBy.get(org.id) ?? 0,
+  }));
 }
 
 /** Whether `actor` should see the Client workspaces page at all. */
@@ -265,7 +285,7 @@ export async function listClientPeople(actor: AssignmentActor, orgId: string) {
   const [org, people] = await Promise.all([
     prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { kind: true, workDailyText: true } }),
     prisma.user.findMany({
-      where: { organizationId: orgId, active: true, isSupport: false, assignedFromUserId: null, role: { not: "CAREGIVER" } },
+      where: { organizationId: orgId, ...CLIENT_PEOPLE },
       orderBy: { name: "asc" },
       select: { id: true, name: true, email: true, role: true, phone: true, smsDailyUpdates: true, smsOptedOutAt: true },
     }),
