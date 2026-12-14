@@ -342,7 +342,7 @@ export async function makeChecklistFolders(
   rootName: string,
   folders: { name: string; description: string | null }[],
   actorId: string
-): Promise<{ rootId: string; createdRoot: boolean; created: number }> {
+): Promise<{ rootId: string; createdRoot: boolean; created: number; ids: Record<string, string> }> {
   await lockOwner(tx, LIBRARY);
   const name = cleanFolderName(rootName.slice(0, MAX_NAME));
   const existing = await tx.fileFolder.findFirst({
@@ -350,17 +350,21 @@ export async function makeChecklistFolders(
     select: { id: true },
   });
   const rootId = existing?.id ?? (await tx.fileFolder.create({ data: { library: true, name, createdById: actorId }, select: { id: true } })).id;
-  const children = await tx.fileFolder.findMany({ where: { library: true, parentId: rootId, deletedAt: null }, select: { name: true } });
-  const taken = new Set(children.map((c) => c.name.toLowerCase()));
+  const children = await tx.fileFolder.findMany({ where: { library: true, parentId: rootId, deletedAt: null }, select: { id: true, name: true } });
+  // Lower-cased name → folder id, for the ones already there and the new ones.
+  const ids: Record<string, string> = Object.fromEntries(children.map((c) => [c.name.toLowerCase(), c.id]));
   let created = 0;
   for (const f of folders) {
     const child = cleanFolderName(f.name);
-    if (taken.has(child.toLowerCase())) continue;
-    taken.add(child.toLowerCase());
-    await tx.fileFolder.create({ data: { library: true, parentId: rootId, name: child, description: f.description, createdById: actorId } });
+    if (ids[child.toLowerCase()]) continue;
+    const row = await tx.fileFolder.create({
+      data: { library: true, parentId: rootId, name: child, description: f.description, createdById: actorId },
+      select: { id: true },
+    });
+    ids[child.toLowerCase()] = row.id;
     created++;
   }
-  return { rootId, createdRoot: !existing, created };
+  return { rootId, createdRoot: !existing, created, ids };
 }
 
 /**

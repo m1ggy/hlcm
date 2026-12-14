@@ -425,7 +425,7 @@ export async function listLibraryFiles() {
   await requireLibraryAccess();
   const assets = await db.fileAsset.findMany({
     where: { library: true, deletedAt: null },
-    include: { uploadedBy: { select: { id: true, name: true } }, _count: { select: { versions: true, signatureEvents: true } } },
+    include: { uploadedBy: { select: { id: true, name: true } }, workTask: { select: { title: true } }, _count: { select: { versions: true, signatureEvents: true } } },
     orderBy: { createdAt: "desc" },
   });
   return assets.map(({ _count, ...asset }) => ({ ...asset, versionCount: _count.versions, isSigned: _count.signatureEvents > 0 }));

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { BellRing, BookmarkPlus, Check, Download, Lock, MessageSquarePlus, Paperclip, Pencil, Play, Repeat, Trash2, Users } from "lucide-react";
+import { BellRing, BookmarkPlus, Check, Download, FolderOpen, Lock, MessageSquarePlus, Paperclip, Pencil, Play, Repeat, Trash2, Users } from "lucide-react";
 import {
   addCommentAction,
   approveRequestAction,
@@ -673,6 +673,20 @@ function TaskBody({
             }}
           />
         </div>
+        {task.folder && !task.folder.deletedAt && (
+          <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <FolderOpen className="size-3.5 shrink-0 text-primary" aria-hidden />
+            <span className="shrink-0">Files added here also go to</span>
+            {workspace ? (
+              <span className="truncate font-medium text-foreground">{task.folder.name}</span>
+            ) : (
+              <a href={`/files?folder=${task.folder.id}`} className="truncate font-medium text-primary hover:underline" title={[task.folder.parent?.name, task.folder.name].filter(Boolean).join(" › ")}>
+                Files › {task.folder.parent ? `${task.folder.parent.name} › ` : ""}
+                {task.folder.name}
+              </a>
+            )}
+          </p>
+        )}
         <UploadProgress status={uploadStatus} onCancel={cancelUpload} />
         <UploadDialog
           files={staged}

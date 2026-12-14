@@ -11,4 +11,6 @@ export type FileRow = {
   isSigned: boolean;
   /** Client and application files only (docs/file-management-plan.md). */
   folderId?: string | null;
+  /** Library files uploaded on a checklist task: that task. */
+  workTask?: { title: string } | null;
 };

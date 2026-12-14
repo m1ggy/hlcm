@@ -10,6 +10,8 @@ import { recordAudit } from "@/lib/audit";
 import { saveUploadedFile, deleteStoredFile } from "@/lib/storage";
 import { MAX_FILE_BYTES, cleanFileDescription, fileTooLargeMessage } from "@/lib/file-limits";
 import { UserFacingError } from "@/lib/user-facing-error";
+import { LIBRARY_ID } from "@/lib/file-folders";
+import { trashFiles } from "@/lib/file-trash";
 import { hasCare } from "@/lib/workspace-kind";
 import { INCIDENT_CATEGORY_LABELS } from "@/lib/visits";
 import { workScope, type WorkTaskStatus } from "@/lib/work";
@@ -126,7 +128,8 @@ export async function nudgeTaskAction(taskId: string, note?: string, orgId?: str
 export async function deleteTaskAction(taskId: string, orgId?: string) {
   return toActionResult(async () => {
     await inWorkspace(orgId, async (a) => {
-      const files = await db.fileAsset.findMany({ where: { OR: [{ workTaskId: taskId }, { workTask: { parentId: taskId } }] }, select: { storageKey: true } });
+      const onTask = { OR: [{ workTaskId: taskId }, { workTask: { parentId: taskId } }] };
+      const files = await db.fileAsset.findMany({ where: { ...onTask, library: false }, select: { storageKey: true } });
       await work.deleteTask(a, taskId);
       for (const f of files) await deleteStoredFile(f.storageKey);
     });
@@ -233,11 +236,17 @@ export async function uploadWorkTaskFileAction(taskId: string, formData: FormDat
     if (!(file instanceof File) || file.size === 0) throw new UserFacingError("Choose a file to upload");
     if (file.size > MAX_FILE_BYTES) throw new UserFacingError(fileTooLargeMessage());
     const description = cleanFileDescription(formData.get("description"));
+    // A checklist task linked to a folder: the file also lands in that folder
+    // of the workspace's Files (one file, shown in both places). A folder
+    // that's been trashed is skipped.
+    const folder = await db.workTask.findUnique({ where: { id: taskId }, select: { folder: { select: { id: true, library: true, deletedAt: true } } } });
+    const folderId = folder?.folder?.library && !folder.folder.deletedAt ? folder.folder.id : null;
     const { storageKey, sizeBytes, generation } = await saveUploadedFile(file);
     const mimeType = file.type || "application/octet-stream";
     const asset = await db.fileAsset.create({
       data: {
         workTaskId: taskId,
+        ...(folderId && { library: true, folderId }),
         fileName: file.name,
         description,
         storageKey,
@@ -257,12 +266,21 @@ export async function uploadWorkTaskFileAction(taskId: string, formData: FormDat
 export async function deleteWorkTaskFileAction(fileId: string) {
   return toActionResult(async () => {
     const a = await actor();
-    const asset = await db.fileAsset.findUnique({ where: { id: fileId }, select: { id: true, workTaskId: true, uploadedById: true, storageKey: true, fileName: true } });
-    if (!asset?.workTaskId) throw new UserFacingError("That file is already gone");
+    const asset = await db.fileAsset.findUnique({
+      where: { id: fileId },
+      select: { id: true, workTaskId: true, uploadedById: true, storageKey: true, fileName: true, library: true, deletedAt: true },
+    });
+    if (!asset?.workTaskId || asset.deletedAt) throw new UserFacingError("That file is already gone");
     await work.assertCanAttach(a, asset.workTaskId);
     if (asset.uploadedById !== a.userId && !a.scope.canManageProjects) throw new UserFacingError("Only a manager or the person who added it can remove a file");
-    await db.fileAsset.delete({ where: { id: fileId } });
-    await deleteStoredFile(asset.storageKey);
+    if (asset.library) {
+      // Also in Files: goes to the Trash there, so it can still be restored.
+      await trashFiles({ kind: "library", id: LIBRARY_ID }, [fileId], a.userId);
+      revalidatePath("/files");
+    } else {
+      await db.fileAsset.delete({ where: { id: fileId } });
+      await deleteStoredFile(asset.storageKey);
+    }
     await recordAudit({ entityType: "WorkTask", entityId: asset.workTaskId, action: "delete_file", actorId: a.userId, field: "file", oldValue: asset.fileName });
     refresh();
   });

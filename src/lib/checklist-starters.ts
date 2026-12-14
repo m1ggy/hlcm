@@ -16,6 +16,8 @@ export type StarterChecklist = {
   outline: string;
   /** Made in the client's Files when the checklist is added. */
   folders?: { name: string; description: string }[];
+  /** Folder name → the tasks (by title) whose uploads land in it. */
+  taskFolders?: Record<string, string[]>;
 };
 
 // CILA Step I folders, from the "Folder List" sheet of the team's
@@ -32,6 +34,39 @@ const CILA_STEP_I_FOLDERS = [
   ["09 – Cover Letters & Submission Documents", "Application submission cover letter, application fee cover letter, fingerprint results submission cover letter"],
   ["10 – Final Application Packet & Submission Records", "Consolidated application packet, final checklist, approved documents, submission confirmations, mailing records, BALC correspondence and reviewer feedback"],
 ].map(([name, description]) => ({ name, description }));
+
+const [F01, F02, F03, F04, F05, F06, , F08, F09, F10] = CILA_STEP_I_FOLDERS.map((f) => f.name);
+// Tasks that make no document (domain setup, mock interviews…) stay unlinked.
+const CILA_STEP_I_TASK_FOLDERS: Record<string, string[]> = {
+  [F01]: [
+    "Client intake and engagement",
+    "Validate the submitted Intake Form",
+    "Prepare the Consulting Agreement",
+    "Review and issue the Consulting Agreement",
+    "Complete signing of the Consulting Agreement",
+    "Send the Welcome Letter",
+    "NPO registration for every individual named on the application",
+    "NPO Session 1",
+    "NPO Session 2",
+    "NPO Session 3",
+  ],
+  [F02]: ["Confirm the roster of officials to be named on the application", "Request the CILA Application Form", "Complete the application, all fields"],
+  [F03]: ["Collect the client's information for the FEIN application", "Prepare and file the FEIN request"],
+  [F04]: ["Check entity name availability", "Apply for Articles for the selected entity", "Develop bylaws, consents and minutes"],
+  [F05]: ["Prepare the required statements, attestations, governing body minutes and mission statement"],
+  [F06]: ["Background check"],
+  [F08]: ["Prepare the CILA policies (Parts 115, 116, 50 and 120)"],
+  [F09]: ["Nonrefundable application fee ($200)"],
+  [F10]: [
+    "Conduct the internal review",
+    "Finalize the application packet",
+    "File the Step I packet with BALC and save the submission records",
+    "Log any BALC deficiency letter, set the 30-day due date, prepare the response and get client sign-off",
+    "Close out follow-up requests from BALC",
+    "Save the Step II Advancement Notice; issue the Step II invoice or agreement",
+    "Step II Advancement Notice saved in the CRM",
+  ],
+};
 
 const CILA_STEP_I = `# Client onboarding (P0)
 Client intake and engagement
@@ -564,7 +599,7 @@ Introduce the agency to local Concentra centers (referrals)
 > How: Only after joining the workers' comp networks`;
 
 export const STARTER_CHECKLISTS: StarterChecklist[] = [
-  { name: "CILA Step I", description: "From the signed consulting agreement to the Step II Advancement Notice.", outline: CILA_STEP_I, folders: CILA_STEP_I_FOLDERS },
+  { name: "CILA Step I", description: "From the signed consulting agreement to the Step II Advancement Notice.", outline: CILA_STEP_I, folders: CILA_STEP_I_FOLDERS, taskFolders: CILA_STEP_I_TASK_FOLDERS },
   { name: "CILA Step II", description: "Program descriptions, sample records and the 23 Rule 115 policies, through the provisional license.", outline: CILA_STEP_II },
   { name: "CILA Step III", description: "DDD enrollment, personnel, staff checks and home readiness, through the first admission and full license.", outline: CILA_STEP_III },
   { name: "Home care agency opening", description: "Opening a non-medical home care agency in Illinois, months 1 to 4. Untick the franchise section for non-franchise clients.", outline: HOME_CARE_OPENING },
@@ -573,3 +608,9 @@ export const STARTER_CHECKLISTS: StarterChecklist[] = [
 
 /** Earlier starters these replace: "Add starter checklists" turns them off (it never deletes them). */
 export const RETIRED_STARTER_NAMES = ["CILA Step I application", "CILA Step II application"];
+
+/** A starter task's folder, by its title. */
+export function starterTaskFolder(starter: StarterChecklist, title: string): string | null {
+  for (const [folder, titles] of Object.entries(starter.taskFolders ?? {})) if (titles.includes(title)) return folder;
+  return null;
+}

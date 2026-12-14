@@ -98,7 +98,7 @@ export async function getProject(scope: WorkScope, projectId: string) {
       sortOrder: true,
       assignees: { select: { user: userName } },
       subtasks: { where: taskWhere(scope), select: { status: true } },
-      _count: { select: { comments: { where: commentWhere(scope) }, files: true } },
+      _count: { select: { comments: { where: commentWhere(scope) }, files: { where: { deletedAt: null } } } },
     },
   });
   return {
@@ -157,7 +157,11 @@ export async function getTaskDetail(scope: WorkScope, taskId: string) {
       },
       comments: { where: commentWhere(scope), orderBy: { createdAt: "asc" }, include: { author: userName } },
       activities: { where: activityWhere(scope), orderBy: { occurredAt: "desc" }, take: 50, include: { actor: userName } },
+      // Where its uploads also land (a checklist task's folder in Files).
+      folder: { select: { id: true, name: true, deletedAt: true, parent: { select: { name: true } } } },
       files: {
+        // Trashed from Files (a folder-linked upload): gone from the task too.
+        where: { deletedAt: null },
         orderBy: { createdAt: "desc" },
         select: { id: true, fileName: true, description: true, mimeType: true, sizeBytes: true, createdAt: true, uploadedBy: userName },
       },

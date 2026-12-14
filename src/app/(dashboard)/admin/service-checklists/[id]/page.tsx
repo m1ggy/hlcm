@@ -23,7 +23,7 @@ export default async function ServiceChecklistPage({ params }: { params: Promise
           name: template.name,
           description: template.description,
           active: template.active,
-          items: template.items.map((i) => ({ section: i.section, title: i.title, description: i.description, dueOffsetDays: i.dueOffsetDays })),
+          items: template.items.map((i) => ({ section: i.section, title: i.title, description: i.description, dueOffsetDays: i.dueOffsetDays, folder: i.folder })),
           folders: template.folders,
         }}
       />

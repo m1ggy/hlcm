@@ -1949,6 +1949,7 @@ model FileFolder {
   deletedById    String?
 
   files FileAsset[]
+  workTasks WorkTask[] @relation("WorkTaskFolder")
 
   @@index([organizationId])
   @@index([clientId, parentId])
@@ -3190,6 +3191,10 @@ model WorkTask {
   // The checklist section it sits under (e.g. "Policies & procedures"), for
   // tasks made from a service checklist. Null = no section.
   section         String?
+  // Files › folder its uploads also land in (premade checklist folders).
+  // The file stays on the task too. Null = task only.
+  folder          FileFolder?      @relation("WorkTaskFolder", fields: [folderId], references: [id], onDelete: SetNull)
+  folderId        String?
   status          WorkTaskStatus   @default(TODO)
   priority        WorkTaskPriority @default(NORMAL)
   startDate       DateTime?        @db.Date
@@ -3232,6 +3237,7 @@ model WorkTask {
   @@index([organizationId, projectId, status])
   @@index([organizationId, isClientRequest, approvedAt])
   @@index([parentId])
+  @@index([folderId])
   @@index([careRecipientId])
   @@index([caregiverId])
   @@map("work_tasks")
@@ -3618,6 +3624,8 @@ model WorkChecklistItemTemplate {
   sortOrder      Int                   @default(0)
   // Due this many days after the checklist's start date. Null = no due date.
   dueOffsetDays  Int?
+  // Name of one of the template's folders: the task's uploads land there too.
+  folder         String?
 
   @@index([organizationId])
   @@index([templateId])

@@ -4,7 +4,7 @@ import { runAsTenant, tenantDb } from "@/lib/db";
 import { forgetOrg } from "@/lib/tenant";
 import { assignToWorkspace } from "@/lib/workspace-assignments";
 import { workScope } from "@/lib/work";
-import { createProject, createTask, updateTask, type WorkActor } from "@/lib/work-service";
+import { createProject, createTask, deleteTask, updateTask, type WorkActor } from "@/lib/work-service";
 import { addDays, checklistProgress, formatOutline, groupBySection, parseOutline } from "@/lib/checklist-outline";
 import { STARTER_CHECKLISTS } from "@/lib/checklist-starters";
 import {
@@ -367,5 +367,65 @@ describe("premade folders", () => {
     const r = await inHome(() => removeWorkspaceChecklist(asMo(), CLIENT.id, a.project.id));
     expect(r).toMatchObject({ foldersRemoved: false, foldersKept: true });
     expect((await library()).some((f) => f.id === root.id)).toBe(true);
+  });
+});
+
+describe("tasks linked to folders", () => {
+  it("ships CILA Step I with its tasks linked, and links an older copy's tasks", async () => {
+    await inHome(async () => {
+      const t = (await listChecklistTemplates()).find((x) => x.name === "CILA Step I")!;
+      expect(t.items.find((i) => i.title === "Prepare and file the FEIN request")?.folder).toBe("03 – IRS & Tax Documents");
+      expect(t.items.find((i) => i.title === "NPO Session 1")?.folder).toBe("01 – Client Onboarding & Engagement");
+      expect(t.items.find((i) => i.title === "Conduct the Technical Assistance session")?.folder).toBeNull();
+      // An older copy without links gets them; one already linked is left alone.
+      await prisma.workChecklistItemTemplate.updateMany({ where: { templateId: t.id }, data: { folder: null } });
+      expect(await addStarterChecklists({ userId: ada, role: "ADMIN" })).toEqual(["CILA Step I folders"]);
+      expect((await listChecklistTemplates()).find((x) => x.id === t.id)!.items.filter((i) => i.folder)).toHaveLength(29);
+      expect(await addStarterChecklists({ userId: ada, role: "ADMIN" })).toEqual([]);
+    });
+  });
+
+  it("keeps a task's folder only if it's one of the template's folders", async () => {
+    await inHome(async () => {
+      const t = await createChecklistTemplate(
+        { userId: ada, role: "ADMIN" },
+        {
+          name: "Linked",
+          items: [
+            { title: "Get the EIN", folder: "02 – irs & tax" },
+            { title: "Nowhere", folder: "Not a folder" },
+            { title: "Plain" },
+          ],
+          folders: [
+            { name: "01 – Onboarding", description: null },
+            { name: "02 – IRS & Tax", description: null },
+          ],
+        }
+      );
+      const items = (await listChecklistTemplates()).find((x) => x.id === t.id)!.items;
+      expect(items.map((i) => i.folder)).toEqual(["02 – IRS & Tax", null, null]);
+    });
+  });
+
+  it("points each task at its folder in the client's Files, and deleting the task keeps the file there", async () => {
+    const c = tenantDb(CLIENT.id);
+    const t = (await inHome(() => listChecklistTemplates())).find((x) => x.name === "Linked")!;
+    const a = await inHome(() => addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id, name: "Linked run" }));
+    const tasks = await c.workTask.findMany({ where: { projectId: a.project.id }, orderBy: { sortOrder: "asc" }, select: { id: true, folder: { select: { name: true, parent: { select: { name: true } } } } } });
+    expect(tasks.map((x) => x.folder && `${x.folder.parent?.name}/${x.folder.name}`)).toEqual(["Linked run/02 – IRS & Tax", null, null]);
+
+    // Without folders, no links.
+    const n = await inHome(() => addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id, name: "Linked bare", makeFolders: false }));
+    expect(await c.workTask.count({ where: { projectId: n.project.id, folderId: { not: null } } })).toBe(0);
+
+    // A file uploaded on the task is in the folder too; deleting the task leaves it in Files.
+    const folderId = (await c.workTask.findUniqueOrThrow({ where: { id: tasks[0].id } })).folderId!;
+    const file = await inClient(() =>
+      c.fileAsset.create({
+        data: { workTaskId: tasks[0].id, library: true, folderId, fileName: "ein.pdf", storageKey: "org/test/ein2.pdf", mimeType: "application/pdf", sizeBytes: 1, uploadedById: moActor.userId },
+      })
+    );
+    await inClient(() => deleteTask(moActor, tasks[0].id));
+    expect(await c.fileAsset.findUnique({ where: { id: file.id }, select: { folderId: true, workTaskId: true } })).toEqual({ folderId, workTaskId: null });
   });
 });

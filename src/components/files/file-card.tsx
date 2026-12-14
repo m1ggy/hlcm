@@ -87,6 +87,11 @@ export function FileCard({
             {formatBytes(file.sizeBytes)} · {new Date(file.createdAt).toLocaleDateString()}
           </p>
           <p className="truncate text-xs text-muted-foreground">{file.uploadedBy.name}</p>
+          {file.workTask && (
+            <p className="truncate text-xs text-muted-foreground" title={`Added on the task "${file.workTask.title}"`}>
+              From task: {file.workTask.title}
+            </p>
+          )}
           {folderLabel && <p className="truncate text-xs text-muted-foreground">in {folderLabel}</p>}
         </div>
       </div>

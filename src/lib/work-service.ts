@@ -450,6 +450,10 @@ export async function deleteTask(actor: WorkActor, taskId: string) {
   if (!actor.scope.canManageProjects && task.createdById !== actor.userId) {
     throw new UserFacingError("Only a manager or the person who created it can delete a task");
   }
+  // Files that are also in the workspace's Files (a checklist task's folder)
+  // stay there: only their link to the task goes, or the delete would
+  // cascade them away.
+  await db.fileAsset.updateMany({ where: { library: true, OR: [{ workTaskId: taskId }, { workTask: { parentId: taskId } }] }, data: { workTaskId: null } });
   await db.workTask.delete({ where: { id: taskId } });
   await recordAudit({ entityType: "WorkTask", entityId: taskId, action: "delete", actorId: actor.userId, oldValue: task.title });
   return task;

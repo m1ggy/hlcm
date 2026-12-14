@@ -24,7 +24,23 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/files/[id]">
     // Correspondence is internal (src/lib/correspondence.ts), even when its parent isn't.
     if (asset.correspondenceId && (session.user.role === "CLIENT" || session.user.role === "CAREGIVER")) throw new ForbiddenError("Not accessible");
 
-    if (asset.library) {
+    if (asset.library && asset.workTaskId) {
+      // A checklist task's upload that also sits in a Files folder: whoever
+      // can open the library, or can see the task.
+      const ok = await requireLibraryAccess().then(
+        () => true,
+        (e) => {
+          if (e instanceof ForbiddenError) return false;
+          throw e;
+        }
+      );
+      if (!ok) {
+        const org = await currentOrganization();
+        const scope = workScope({ userId: session.user.id, role: session.user.role, isAssigned: Boolean(session.user.isAssigned), orgKind: org.kind });
+        const visible = await db.workTask.findFirst({ where: { id: asset.workTaskId, ...taskWhere(scope) }, select: { id: true } });
+        if (!visible) throw new ForbiddenError("Not accessible");
+      }
+    } else if (asset.library) {
       // The workspace's file library (src/lib/workspace-library.ts).
       await requireLibraryAccess();
     } else if (asset.applicationId) {
