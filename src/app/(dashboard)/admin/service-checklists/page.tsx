@@ -59,6 +59,7 @@ export default async function ServiceChecklistsPage() {
                     {t.description && <p>{t.description}</p>}
                     <p className="tabular-nums">
                       {t.items.length} items
+                      {t.folders.length > 0 && ` · ${t.folders.length} folder${t.folders.length === 1 ? "" : "s"}`}
                       {sections.length > 0 && ` · ${sections.map((s) => `${s.section} (${s.rows.length})`).join(", ")}`}
                     </p>
                   </CardContent>

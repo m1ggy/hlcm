@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ListChecks } from "lucide-react";
+import { Folder, ListChecks } from "lucide-react";
 import { addChecklistAction, addChecklistOptionsAction } from "@/lib/actions/service-checklists";
 import { assignStaff } from "@/lib/actions/workspaces";
 import { unexpectedErrorMessage } from "@/lib/action-result";
@@ -20,7 +20,13 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 type Options = {
   assignedHere: boolean;
   me: string;
-  templates: { id: string; name: string; description: string | null; items: { id: string; section: string | null; title: string; dueOffsetDays: number | null }[] }[];
+  templates: {
+    id: string;
+    name: string;
+    description: string | null;
+    items: { id: string; section: string | null; title: string; dueOffsetDays: number | null }[];
+    folders: { name: string; description: string | null }[];
+  }[];
   team: { id: string; name: string }[];
   /** Our people not assigned here yet: added from the dialog as staff. */
   others: { id: string; name: string }[];
@@ -42,6 +48,7 @@ export function AddChecklistDialog({ orgId, workspaceName }: { orgId: string; wo
   const [people, setPeople] = useState<Set<string>>(new Set());
   const [startDate, setStartDate] = useState("");
   const [name, setName] = useState("");
+  const [makeFolders, setMakeFolders] = useState(true);
   const [isPending, startTransition] = useTransition();
   const [adding, startAdding] = useTransition();
 
@@ -111,9 +118,12 @@ export function AddChecklistDialog({ orgId, workspaceName }: { orgId: string; wo
           assigneeHomeUserIds: [...people],
           startDate: startDate || null,
           name: name.trim() || null,
+          makeFolders,
         });
         if (!r.ok) return void toast.error(r.error);
-        toast.success(`Added "${name.trim() || template.name}" to ${workspaceName} (${r.data.items} items)`);
+        toast.success(
+          `Added "${name.trim() || template.name}" to ${workspaceName} (${r.data.items} items${r.data.folders ? `, ${r.data.folders} folders in Files` : ""})`
+        );
         setOpen(false);
         setExcluded(new Set());
         setName("");
@@ -222,6 +232,29 @@ export function AddChecklistDialog({ orgId, workspaceName }: { orgId: string; wo
               )}
               <p className="text-xs text-muted-foreground">People you add join {workspaceName} as staff. Change who does each item later, on the checklist.</p>
             </div>
+
+            {template && template.folders.length > 0 && (
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <Checkbox checked={makeFolders} onCheckedChange={(v) => setMakeFolders(Boolean(v))} />
+                  Make {template.folders.length} folders in {workspaceName}&apos;s Files
+                </label>
+                {makeFolders && (
+                  <div className="rounded-md border bg-muted/30 px-3 py-2 text-sm">
+                    <p className="flex items-center gap-1.5 font-medium">
+                      <Folder className="size-3.5 text-primary" aria-hidden /> {name.trim() || template.name}
+                    </p>
+                    <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto pl-5 text-muted-foreground">
+                      {template.folders.map((f) => (
+                        <li key={f.name} className="flex items-center gap-1.5 truncate" title={f.description ?? undefined}>
+                          <Folder className="size-3.5 shrink-0" aria-hidden /> {f.name}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
 
             {template && (
               <div className="space-y-1.5">

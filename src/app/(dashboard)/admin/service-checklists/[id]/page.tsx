@@ -18,7 +18,14 @@ export default async function ServiceChecklistPage({ params }: { params: Promise
       <h1 className="text-2xl font-semibold">{template.name}</h1>
       <ServiceChecklistEditor
         key={template.updatedAt.toISOString()}
-        template={{ id: template.id, name: template.name, description: template.description, active: template.active, items: template.items.map((i) => ({ section: i.section, title: i.title, description: i.description, dueOffsetDays: i.dueOffsetDays })) }}
+        template={{
+          id: template.id,
+          name: template.name,
+          description: template.description,
+          active: template.active,
+          items: template.items.map((i) => ({ section: i.section, title: i.title, description: i.description, dueOffsetDays: i.dueOffsetDays })),
+          folders: template.folders,
+        }}
       />
     </div>
   );

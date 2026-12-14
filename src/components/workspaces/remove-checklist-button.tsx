@@ -11,11 +11,13 @@ export function RemoveChecklistButton({ orgId, projectId, name, workspaceName }:
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   function remove() {
-    if (!confirm(`Remove "${name}" from ${workspaceName}? Its tasks are deleted and the client stops seeing it. Nobody has started on it yet.`)) return;
+    if (!confirm(`Remove "${name}" from ${workspaceName}? Its tasks are deleted and the client stops seeing it. Nobody has started on it yet. Its folders in Files go too while they're empty.`)) return;
     startTransition(async () => {
       const r = await removeChecklistAction(orgId, projectId);
       if (!r.ok) return void toast.error(r.error);
-      toast.success(`Removed "${r.data.name}" from ${workspaceName}`);
+      toast.success(
+        `Removed "${r.data.name}" from ${workspaceName}${r.data.foldersRemoved ? ", with its folders" : r.data.foldersKept ? ". Its folders stay in Files: they have files in them" : ""}`
+      );
       router.refresh();
     });
   }

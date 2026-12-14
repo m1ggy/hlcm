@@ -597,6 +597,11 @@ export function FileBrowser({
                     {folder.name}
                   </p>
                   <p className="truncate text-xs text-muted-foreground">{q ? `in ${pathOf(folder.parentId)}` : summary}</p>
+                  {folder.description && (
+                    <p className="line-clamp-2 text-xs text-muted-foreground/80" title={folder.description}>
+                      {folder.description}
+                    </p>
+                  )}
                 </button>
                 {canEdit && (
                   <DropdownMenu>

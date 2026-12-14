@@ -7,6 +7,7 @@ import { UserFacingError } from "@/lib/user-facing-error";
 import { MAX_CHECKLIST_ITEMS, NO_MOVEMENT_WORKING_DAYS, addDays, checklistProgress, parseOutline, workingDaysBetween, type ChecklistRow, type OutlineItem } from "@/lib/checklist-outline";
 import { RETIRED_STARTER_NAMES, STARTER_CHECKLISTS } from "@/lib/checklist-starters";
 import { isOverdue, type WorkTaskStatus } from "@/lib/work";
+import { LIBRARY_ID, cleanFolderName, makeChecklistFolders, removeChecklistFolders } from "@/lib/file-folders";
 import {
   checklistAccess,
   checklistAccessBySlug,
@@ -84,22 +85,66 @@ function templateItems(input: { outline?: string; items?: unknown }): OutlineIte
 
 export type TemplateItemInput = z.input<typeof itemSchema>;
 
+// ---- Premade folders --------------------------------------------------------
+// A template's folders are made in the client's Files when it's added, inside
+// a folder named after the checklist. Stored as JSON on the template.
+
+export const MAX_CHECKLIST_FOLDERS = 50;
+export type ChecklistFolder = { name: string; description: string | null };
+
+const folderSchema = z.object({
+  name: z.string().transform((n, ctx) => {
+    try {
+      return cleanFolderName(n);
+    } catch (e) {
+      ctx.addIssue({ code: "custom", message: e instanceof Error ? e.message : "Check the folder names" });
+      return z.NEVER;
+    }
+  }),
+  description: z
+    .string()
+    .max(500, "Keep what goes in a folder under 500 characters")
+    .nullable()
+    .optional()
+    .transform((s) => (s?.trim() ? s.trim() : null)),
+});
+const foldersSchema = z
+  .array(folderSchema)
+  .max(MAX_CHECKLIST_FOLDERS, `A checklist can have up to ${MAX_CHECKLIST_FOLDERS} folders`)
+  .superRefine((list, ctx) => {
+    const seen = new Set<string>();
+    for (const f of list) {
+      const key = f.name.toLowerCase();
+      if (seen.has(key)) ctx.addIssue({ code: "custom", message: `There are two folders called "${f.name}"` });
+      seen.add(key);
+    }
+  });
+
+export type TemplateFolderInput = z.input<typeof folderSchema>;
+
+/** A template's stored folders, tolerating anything odd in the JSON. */
+export function templateFolders(raw: unknown): ChecklistFolder[] {
+  const r = foldersSchema.safeParse(raw);
+  return r.success ? r.data : [];
+}
+
 // ---- Templates (the managing company's workspace) -------------------------
 
 export async function listChecklistTemplates(opts: { includeInactive?: boolean } = {}) {
   const rows = await db.workChecklistTemplate.findMany({
     where: opts.includeInactive ? {} : { active: true },
     orderBy: [{ active: "desc" }, { name: "asc" }],
-    select: { id: true, name: true, description: true, active: true, updatedAt: true, items: { orderBy: { sortOrder: "asc" }, select: { id: true, section: true, title: true, dueOffsetDays: true } } },
+    select: { id: true, name: true, description: true, active: true, updatedAt: true, folders: true, items: { orderBy: { sortOrder: "asc" }, select: { id: true, section: true, title: true, dueOffsetDays: true } } },
   });
-  return rows;
+  return rows.map((r) => ({ ...r, folders: templateFolders(r.folders) }));
 }
 
 export async function getChecklistTemplate(id: string) {
-  return db.workChecklistTemplate.findUnique({
+  const t = await db.workChecklistTemplate.findUnique({
     where: { id },
     include: { items: { orderBy: { sortOrder: "asc" } } },
   });
+  return t && { ...t, folders: templateFolders(t.folders) };
 }
 
 const templateSchema = z.object({
@@ -113,30 +158,35 @@ const templateSchema = z.object({
   outline: z.string().max(100_000).optional(),
 });
 
-export async function createChecklistTemplate(actor: TemplateActor, input: z.input<typeof templateSchema> & { items?: TemplateItemInput[] }) {
+export async function createChecklistTemplate(
+  actor: TemplateActor,
+  input: z.input<typeof templateSchema> & { items?: TemplateItemInput[]; folders?: TemplateFolderInput[] }
+) {
   requireTemplateManager(actor);
   const data = parse(templateSchema, input);
   const items = templateItems(input);
   if (!items) throw new UserFacingError("Add at least one task");
+  const folders = parse(foldersSchema, input.folders ?? []);
   const template = await db.$transaction(async (tx) => {
-    const t = await tx.workChecklistTemplate.create({ data: { name: data.name, description: data.description, createdById: actor.userId } });
+    const t = await tx.workChecklistTemplate.create({ data: { name: data.name, description: data.description, folders, createdById: actor.userId } });
     await tx.workChecklistItemTemplate.createMany({ data: items.map((item, i) => ({ ...item, templateId: t.id, sortOrder: i + 1 })) });
     return t;
   });
-  await recordAudit({ entityType: "WorkChecklistTemplate", entityId: template.id, action: "create", actorId: actor.userId, newValue: { name: template.name, items: items.length } });
+  await recordAudit({ entityType: "WorkChecklistTemplate", entityId: template.id, action: "create", actorId: actor.userId, newValue: { name: template.name, items: items.length, folders: folders.length } });
   return template;
 }
 
 export async function updateChecklistTemplate(
   actor: TemplateActor,
   id: string,
-  input: { name?: string; description?: string | null; outline?: string; items?: TemplateItemInput[]; active?: boolean }
+  input: { name?: string; description?: string | null; outline?: string; items?: TemplateItemInput[]; folders?: TemplateFolderInput[]; active?: boolean }
 ) {
   requireTemplateManager(actor);
   const before = await db.workChecklistTemplate.findUnique({ where: { id }, include: { _count: { select: { items: true } } } });
   if (!before) throw new UserFacingError("That checklist doesn't exist");
   const data = parse(templateSchema.partial(), input);
   const items = templateItems(input);
+  const folders = input.folders !== undefined ? parse(foldersSchema, input.folders) : undefined;
   await db.$transaction(async (tx) => {
     await tx.workChecklistTemplate.update({
       where: { id },
@@ -144,6 +194,7 @@ export async function updateChecklistTemplate(
         ...(data.name !== undefined && { name: data.name }),
         ...(data.description !== undefined && { description: data.description }),
         ...(input.active !== undefined && { active: input.active }),
+        ...(folders !== undefined && { folders }),
       },
     });
     if (items) {
@@ -157,8 +208,13 @@ export async function updateChecklistTemplate(
     entityId: id,
     action: "update",
     actorId: actor.userId,
-    oldValue: { name: before.name, active: before.active, items: before._count.items },
-    newValue: { name: data.name ?? before.name, active: input.active ?? before.active, items: items?.length ?? before._count.items },
+    oldValue: { name: before.name, active: before.active, items: before._count.items, folders: templateFolders(before.folders).length },
+    newValue: {
+      name: data.name ?? before.name,
+      active: input.active ?? before.active,
+      items: items?.length ?? before._count.items,
+      folders: (folders ?? templateFolders(before.folders)).length,
+    },
   });
 }
 
@@ -170,14 +226,24 @@ export async function deleteChecklistTemplate(actor: TemplateActor, id: string) 
   await recordAudit({ entityType: "WorkChecklistTemplate", entityId: id, action: "delete", actorId: actor.userId, oldValue: t.name });
 }
 
-/** Adds the starter checklists this workspace doesn't have yet (by name). */
+/**
+ * Adds the starter checklists this workspace doesn't have yet (by name), and
+ * gives a starter it already has its folders if it has none yet.
+ */
 export async function addStarterChecklists(actor: TemplateActor) {
   requireTemplateManager(actor);
-  const have = new Set((await db.workChecklistTemplate.findMany({ select: { name: true } })).map((t) => t.name.toLowerCase()));
+  const have = new Map((await db.workChecklistTemplate.findMany({ select: { id: true, name: true, folders: true } })).map((t) => [t.name.toLowerCase(), t]));
   const added: string[] = [];
   for (const s of STARTER_CHECKLISTS) {
-    if (have.has(s.name.toLowerCase())) continue;
-    await createChecklistTemplate(actor, { name: s.name, description: s.description, outline: s.outline });
+    const existing = have.get(s.name.toLowerCase());
+    if (existing) {
+      if (s.folders?.length && templateFolders(existing.folders).length === 0) {
+        await updateChecklistTemplate(actor, existing.id, { folders: s.folders });
+        added.push(`${s.name} folders`);
+      }
+      continue;
+    }
+    await createChecklistTemplate(actor, { name: s.name, description: s.description, outline: s.outline, folders: s.folders });
     added.push(s.name);
   }
   // The older CILA starters are replaced by the new ones: turn them off so the
@@ -205,6 +271,8 @@ const addSchema = z.object({
     .nullable()
     .or(z.literal("").transform(() => null)),
   name: z.string().trim().max(200).optional().nullable(),
+  /** Make the template's folders in the client's Files. Default: yes. */
+  makeFolders: z.boolean().default(true),
 });
 
 export type AddChecklistInput = z.input<typeof addSchema>;
@@ -245,6 +313,7 @@ export async function addChecklistToWorkspace(actor: AssignmentActor, input: Add
     return d && (!max || d > max) ? d : max;
   }, null);
   const projectName = data.name?.trim() || template.name;
+  const folders = data.makeFolders ? templateFolders(template.folders) : [];
 
   const result = await runAsTenant(org, async () => {
     const created = await db.$transaction(async (tx) => {
@@ -278,14 +347,30 @@ export async function addChecklistToWorkspace(actor: AssignmentActor, input: Add
         });
         taskIds.push(task.id);
       }
-      return { project, taskIds };
+      // Premade folders, in the same transaction: all or nothing.
+      let folderResult: Awaited<ReturnType<typeof makeChecklistFolders>> | null = null;
+      if (folders.length) {
+        folderResult = await makeChecklistFolders(tx, projectName, folders, creatorId);
+        if (folderResult.createdRoot) await tx.workProject.update({ where: { id: project.id }, data: { checklistFolderId: folderResult.rootId } });
+      }
+      return { project, taskIds, folderResult };
     });
+    if (created.folderResult?.created) {
+      await recordAudit({
+        entityType: "WorkspaceLibrary",
+        entityId: LIBRARY_ID,
+        action: "create_folder",
+        actorId: creatorId,
+        field: "folder",
+        newValue: `${projectName}: ${created.folderResult.created} folder${created.folderResult.created === 1 ? "" : "s"} from the checklist`,
+      });
+    }
     await recordAudit({
       entityType: "WorkProject",
       entityId: created.project.id,
       action: "add_checklist",
       actorId: creatorId,
-      newValue: { checklist: template.name, items: items.length, assignees: assignees.map((a) => a.name), startDate: start },
+      newValue: { checklist: template.name, items: items.length, folders: folders.length, assignees: assignees.map((a) => a.name), startDate: start },
     });
     return created;
   });
@@ -307,7 +392,14 @@ export async function addChecklistToWorkspace(actor: AssignmentActor, input: Add
       entityType: "WorkTask",
       entityId: result.taskIds[0],
     }));
-  return { project: { id: result.project.id, name: projectName }, org, creatorId, notifications, itemCount: items.length };
+  return {
+    project: { id: result.project.id, name: projectName },
+    org,
+    creatorId,
+    notifications,
+    itemCount: items.length,
+    folderCount: result.folderResult ? folders.length : 0,
+  };
 }
 
 // ---- Removing a checklist that hasn't started -------------------------------
@@ -337,21 +429,24 @@ async function checklistStarted(orgId: string, projectId: string) {
 export async function removeWorkspaceChecklist(actor: AssignmentActor, orgId: string, projectId: string) {
   const { org, myLinkedUserId } = await checklistAccess(actor, orgId);
   const t = tenantDb(org.id);
-  const project = await t.workProject.findFirst({ where: { id: projectId, checklistName: { not: null } }, select: { id: true, name: true, checklistName: true } });
+  const project = await t.workProject.findFirst({ where: { id: projectId, checklistName: { not: null } }, select: { id: true, name: true, checklistName: true, checklistFolderId: true } });
   if (!project) throw new UserFacingError("That checklist wasn't found");
   if (await checklistStarted(org.id, project.id)) {
     throw new UserFacingError("Work has started on this checklist, so it can't be removed. Set it to On hold or Done instead.");
   }
   const taskIds = (await t.workTask.findMany({ where: { projectId: project.id }, select: { id: true } })).map((x) => x.id);
-  await runAsTenant(org, async () => {
-    await db.$transaction(async (tx) => {
+  const foldersRemoved = await runAsTenant(org, async () => {
+    const gone = await db.$transaction(async (tx) => {
       // The "you were assigned" notices point at its tasks.
       await tx.notification.deleteMany({ where: { entityType: "WorkTask", entityId: { in: taskIds } } });
       await tx.workProject.delete({ where: { id: project.id } });
+      // Its premade folders go too, unless someone has put a file in them.
+      return project.checklistFolderId ? removeChecklistFolders(tx, project.checklistFolderId) : false;
     });
     if (myLinkedUserId) {
-      await recordAudit({ entityType: "WorkProject", entityId: project.id, action: "remove_checklist", actorId: myLinkedUserId, oldValue: { name: project.name, items: taskIds.length } });
+      await recordAudit({ entityType: "WorkProject", entityId: project.id, action: "remove_checklist", actorId: myLinkedUserId, oldValue: { name: project.name, items: taskIds.length, foldersRemoved: gone } });
     }
+    return gone;
   });
   await recordAudit({
     entityType: "WorkspaceChecklist",
@@ -360,7 +455,7 @@ export async function removeWorkspaceChecklist(actor: AssignmentActor, orgId: st
     actorId: actor.userId,
     oldValue: { workspace: org.name, name: project.name, checklist: project.checklistName, items: taskIds.length },
   });
-  return { name: project.name };
+  return { name: project.name, foldersRemoved, foldersKept: Boolean(project.checklistFolderId) && !foldersRemoved };
 }
 
 // ---- Reading checklists from the managing company ---------------------------

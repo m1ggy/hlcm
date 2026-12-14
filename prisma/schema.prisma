@@ -1936,6 +1936,8 @@ model FileFolder {
   parentId       String?
   children       FileFolder[] @relation("FileFolderTree")
   name           String
+  // What belongs in it (set from a service checklist's folder list).
+  description    String?
   createdBy      User         @relation("FileFolderCreatedBy", fields: [createdById], references: [id])
   createdById    String
   createdAt      DateTime     @default(now())
@@ -3156,6 +3158,9 @@ model WorkProject {
   // Made from a service checklist template (docs/service-checklists-plan.md):
   // the template's name. Such a project opens on its Checklist view.
   checklistName  String?
+  // The Files folder made for it from the template's folders (plain id, no
+  // relation): removed with the checklist while it's still empty.
+  checklistFolderId String?
   sortOrder      Int               @default(0)
   createdBy      User              @relation("WorkProjectCreatedBy", fields: [createdById], references: [id])
   createdById    String
@@ -3588,6 +3593,9 @@ model WorkChecklistTemplate {
   name           String
   description    String?
   active         Boolean                     @default(true)
+  // Premade folders: [{ name, description? }], made in the client's Files
+  // under a folder named after the checklist when it's added.
+  folders        Json                        @default("[]")
   // Plain id (no relation): only shown in the audit log.
   createdById    String
   createdAt      DateTime                    @default(now())

@@ -284,3 +284,88 @@ describe("removing a checklist", () => {
     expect(await c.workProject.count({ where: { id: started.project.id } })).toBe(1);
   });
 });
+
+describe("premade folders", () => {
+  const folders = [
+    { name: "01 – Onboarding", description: "Signed agreement, intake form" },
+    { name: "02 – IRS & Tax", description: null },
+  ];
+  const library = () => tenantDb(CLIENT.id).fileFolder.findMany({ where: { library: true, deletedAt: null }, select: { id: true, name: true, parentId: true, description: true } });
+
+  it("ships the CILA Step I folders and gives them to a starter that has none", async () => {
+    const stepI = STARTER_CHECKLISTS.find((c) => c.name === "CILA Step I")!;
+    expect(stepI.folders).toHaveLength(10);
+    await inHome(async () => {
+      const t = (await listChecklistTemplates()).find((x) => x.name === "CILA Step I")!;
+      await updateChecklistTemplate({ userId: ada, role: "ADMIN" }, t.id, { folders: [] });
+      expect(await addStarterChecklists({ userId: ada, role: "ADMIN" })).toEqual(["CILA Step I folders"]);
+      expect((await listChecklistTemplates()).find((x) => x.id === t.id)!.folders[0]).toMatchObject({ name: "01 – Client Onboarding & Engagement" });
+      expect(await addStarterChecklists({ userId: ada, role: "ADMIN" })).toEqual([]);
+    });
+  });
+
+  it("checks folder names", async () => {
+    await inHome(async () => {
+      const t = await createChecklistTemplate({ userId: ada, role: "ADMIN" }, { name: "Foldered", outline: "A", folders });
+      await expect(updateChecklistTemplate({ userId: ada, role: "ADMIN" }, t.id, { folders: [{ name: "a/b" }] })).rejects.toThrow(/can't contain/);
+      await expect(updateChecklistTemplate({ userId: ada, role: "ADMIN" }, t.id, { folders: [{ name: "X" }, { name: " x " }] })).rejects.toThrow(/two folders/);
+      expect((await listChecklistTemplates()).find((x) => x.id === t.id)!.folders).toEqual(folders);
+    });
+  });
+
+  it("makes them in the client's Files under the checklist's name, reusing what's there", async () => {
+    const c = tenantDb(CLIENT.id);
+    // The client already has a "Docs Pack" folder with one of the same subfolders.
+    const owner = await c.user.findFirstOrThrow({ where: { email: "cat@sc-client.test" } });
+    const pre = await c.fileFolder.create({ data: { library: true, name: "docs pack", createdById: owner.id } });
+    await c.fileFolder.create({ data: { library: true, parentId: pre.id, name: "01 – ONBOARDING", createdById: owner.id } });
+
+    const t = (await inHome(() => listChecklistTemplates())).find((x) => x.name === "Foldered")!;
+    const a = await inHome(() => addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id }));
+    expect(a.folderCount).toBe(2);
+    let all = await library();
+    const root = all.find((f) => f.name === "Foldered" && !f.parentId)!;
+    expect(all.filter((f) => f.parentId === root.id).map((f) => [f.name, f.description])).toEqual(
+      expect.arrayContaining([
+        ["01 – Onboarding", "Signed agreement, intake form"],
+        ["02 – IRS & Tax", null],
+      ])
+    );
+    expect((await c.workProject.findUniqueOrThrow({ where: { id: a.project.id } })).checklistFolderId).toBe(root.id);
+
+    // Named "Docs Pack": the existing folder is used, only the missing subfolder is made.
+    const b = await inHome(() => addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id, name: "Docs Pack" }));
+    all = await library();
+    expect(all.filter((f) => f.parentId === pre.id).map((f) => f.name).sort()).toEqual(["01 – ONBOARDING", "02 – IRS & Tax"]);
+    expect(all.filter((f) => !f.parentId && f.name.toLowerCase() === "docs pack")).toHaveLength(1);
+    expect((await c.workProject.findUniqueOrThrow({ where: { id: b.project.id } })).checklistFolderId).toBeNull();
+
+    // Unticked: no folders.
+    const n = await inHome(() => addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id, name: "No folders", makeFolders: false }));
+    expect(n.folderCount).toBe(0);
+    expect((await library()).some((f) => f.name === "No folders")).toBe(false);
+
+    // Removing: its own empty folders go; a folder it reused stays.
+    const r = await inHome(() => removeWorkspaceChecklist(asMo(), CLIENT.id, a.project.id));
+    expect(r.foldersRemoved).toBe(true);
+    expect((await library()).some((f) => f.id === root.id || f.parentId === root.id)).toBe(false);
+    expect((await inHome(() => removeWorkspaceChecklist(asMo(), CLIENT.id, b.project.id))).foldersRemoved).toBe(false);
+    expect((await library()).some((f) => f.id === pre.id)).toBe(true);
+  });
+
+  it("keeps the folders when a file has been put in them", async () => {
+    const c = tenantDb(CLIENT.id);
+    const t = (await inHome(() => listChecklistTemplates())).find((x) => x.name === "Foldered")!;
+    const a = await inHome(() => addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id, name: "With a file" }));
+    const root = (await library()).find((f) => f.name === "With a file")!;
+    const sub = (await library()).find((f) => f.parentId === root.id)!;
+    await inClient(() =>
+      c.fileAsset.create({
+        data: { library: true, folderId: sub.id, fileName: "ein.pdf", storageKey: "org/test/ein.pdf", mimeType: "application/pdf", sizeBytes: 1, uploadedById: moActor.userId },
+      })
+    );
+    const r = await inHome(() => removeWorkspaceChecklist(asMo(), CLIENT.id, a.project.id));
+    expect(r).toMatchObject({ foldersRemoved: false, foldersKept: true });
+    expect((await library()).some((f) => f.id === root.id)).toBe(true);
+  });
+});

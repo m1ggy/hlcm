@@ -6,7 +6,7 @@ import { requireSession } from "@/lib/rbac";
 import { toActionResult } from "@/lib/action-result";
 import { notify } from "@/lib/notifications";
 import * as checklists from "@/lib/service-checklists";
-import type { TemplateItemInput } from "@/lib/service-checklists";
+import type { TemplateFolderInput, TemplateItemInput } from "@/lib/service-checklists";
 import { checklistAccess, listAssignableStaff, setWorkspaceClient, workspaceTeam } from "@/lib/workspace-assignments";
 
 // Service checklists (docs/service-checklists-plan.md): the templates on
@@ -26,7 +26,7 @@ function refreshTemplates() {
   revalidatePath("/admin/service-checklists", "layout");
 }
 
-export async function createChecklistTemplateAction(input: { name: string; description?: string | null; outline?: string; items?: TemplateItemInput[] }) {
+export async function createChecklistTemplateAction(input: { name: string; description?: string | null; outline?: string; items?: TemplateItemInput[]; folders?: TemplateFolderInput[] }) {
   return toActionResult(async () => {
     const t = await checklists.createChecklistTemplate(await templateActor(), input);
     refreshTemplates();
@@ -34,7 +34,10 @@ export async function createChecklistTemplateAction(input: { name: string; descr
   });
 }
 
-export async function updateChecklistTemplateAction(id: string, input: { name?: string; description?: string | null; outline?: string; items?: TemplateItemInput[]; active?: boolean }) {
+export async function updateChecklistTemplateAction(
+  id: string,
+  input: { name?: string; description?: string | null; outline?: string; items?: TemplateItemInput[]; folders?: TemplateFolderInput[]; active?: boolean }
+) {
   return toActionResult(async () => {
     await checklists.updateChecklistTemplate(await templateActor(), id, input);
     refreshTemplates();
@@ -70,7 +73,7 @@ export async function addChecklistOptionsAction(orgId: string) {
     return {
       assignedHere: Boolean(myLinkedUserId),
       me: actor.userId,
-      templates: templates.map((t) => ({ id: t.id, name: t.name, description: t.description, items: t.items })),
+      templates: templates.map((t) => ({ id: t.id, name: t.name, description: t.description, items: t.items, folders: t.folders })),
       team: team.map((p) => ({ id: p.homeUserId, name: p.name })),
       others: staff.filter((u) => !onTeam.has(u.id)).map((u) => ({ id: u.id, name: u.name })),
     };
@@ -95,7 +98,7 @@ export async function addChecklistAction(input: checklists.AddChecklistInput) {
       for (const n of r.notifications) await notify(n, r.creatorId);
     });
     revalidatePath("/client-workspaces", "layout");
-    return { projectId: r.project.id, slug: r.org.slug, items: r.itemCount };
+    return { projectId: r.project.id, slug: r.org.slug, items: r.itemCount, folders: r.folderCount };
   });
 }
 

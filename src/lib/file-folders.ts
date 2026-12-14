@@ -24,6 +24,8 @@ export type FolderRow = {
   id: string;
   parentId: string | null;
   name: string;
+  /** What belongs in it, when it came from a service checklist's folder list. */
+  description: string | null;
   fileCount: number;
 };
 
@@ -151,7 +153,7 @@ export async function resolveFolderId(raw: FormDataEntryValue | string | null | 
 export async function listFolders(owner: FolderOwner): Promise<FolderRow[]> {
   const folders = await db.fileFolder.findMany({
     where: { ...ownerWhere(owner), deletedAt: null },
-    select: { id: true, parentId: true, name: true, _count: { select: { files: { where: { deletedAt: null } } } } },
+    select: { id: true, parentId: true, name: true, description: true, _count: { select: { files: { where: { deletedAt: null } } } } },
     orderBy: { name: "asc" },
   });
   return folders.map(({ _count, ...f }) => ({ ...f, fileCount: _count.files }));
@@ -168,7 +170,7 @@ export async function createFolder(owner: FolderOwner, parentId: string | null, 
     await assertNameFree(tx, owner, parentId, name);
     return tx.fileFolder.create({
       data: { ...ownerWhere(owner), parentId, name, createdById: actorId },
-      select: { id: true, parentId: true, name: true },
+      select: { id: true, parentId: true, name: true, description: true },
     });
   });
   await recordAudit({ ...auditEntity(owner), action: "create_folder", actorId, field: "folder", newValue: name });
@@ -322,4 +324,60 @@ export async function ensureFolderPaths(
     await recordAudit({ ...auditEntity(owner), action: "create_folder", actorId, field: "folder", newValue: created.join(", ") });
   }
   return result;
+}
+
+// ---- Premade folders from a service checklist ------------------------------
+
+const LIBRARY: FolderOwner = { kind: "library", id: LIBRARY_ID };
+
+/**
+ * Makes a service checklist's folders in the workspace's Files (the tenant the
+ * transaction runs as): a top-level folder named `rootName` with `folders`
+ * inside it. Folders that already exist there are reused by name (ignoring
+ * case), so nothing is duplicated. Returns the root's id, and whether this
+ * call made it: only a root made here is removed with the checklist.
+ */
+export async function makeChecklistFolders(
+  tx: TenantTx,
+  rootName: string,
+  folders: { name: string; description: string | null }[],
+  actorId: string
+): Promise<{ rootId: string; createdRoot: boolean; created: number }> {
+  await lockOwner(tx, LIBRARY);
+  const name = cleanFolderName(rootName.slice(0, MAX_NAME));
+  const existing = await tx.fileFolder.findFirst({
+    where: { library: true, parentId: null, deletedAt: null, name: { equals: name, mode: "insensitive" } },
+    select: { id: true },
+  });
+  const rootId = existing?.id ?? (await tx.fileFolder.create({ data: { library: true, name, createdById: actorId }, select: { id: true } })).id;
+  const children = await tx.fileFolder.findMany({ where: { library: true, parentId: rootId, deletedAt: null }, select: { name: true } });
+  const taken = new Set(children.map((c) => c.name.toLowerCase()));
+  let created = 0;
+  for (const f of folders) {
+    const child = cleanFolderName(f.name);
+    if (taken.has(child.toLowerCase())) continue;
+    taken.add(child.toLowerCase());
+    await tx.fileFolder.create({ data: { library: true, parentId: rootId, name: child, description: f.description, createdById: actorId } });
+    created++;
+  }
+  return { rootId, createdRoot: !existing, created };
+}
+
+/**
+ * Removes a checklist's folder and everything under it, but only while no
+ * file (not even a trashed one) sits anywhere inside. Returns whether it went.
+ */
+export async function removeChecklistFolders(tx: TenantTx, rootId: string): Promise<boolean> {
+  await lockOwner(tx, LIBRARY);
+  const root = await tx.fileFolder.findFirst({ where: { id: rootId, library: true }, select: { id: true } });
+  if (!root) return false;
+  const ids = [root.id];
+  for (let i = 0; i < ids.length && ids.length <= 1000; i++) {
+    const kids = await tx.fileFolder.findMany({ where: { parentId: ids[i] }, select: { id: true } });
+    ids.push(...kids.map((k) => k.id));
+  }
+  if ((await tx.fileAsset.count({ where: { folderId: { in: ids } } })) > 0) return false;
+  // One statement, so the parent links are only checked once all are gone.
+  await tx.fileFolder.deleteMany({ where: { id: { in: ids } } });
+  return true;
 }

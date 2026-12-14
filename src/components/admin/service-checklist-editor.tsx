@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, ClipboardPaste, FileText, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ClipboardPaste, FileText, Folder, FolderPlus, Plus, Trash2 } from "lucide-react";
 import { MAX_CHECKLIST_ITEMS, groupBySection, type OutlineItem } from "@/lib/checklist-outline";
 import { createChecklistTemplateAction, deleteChecklistTemplateAction, updateChecklistTemplateAction } from "@/lib/actions/service-checklists";
 import { unexpectedErrorMessage } from "@/lib/action-result";
@@ -19,10 +19,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 type Task = { key: number; title: string; details: string; due: string; showDetails: boolean };
 type Section = { key: number; name: string; tasks: Task[]; pasting: string | null };
+type FolderDraft = { key: number; name: string; description: string };
+const MAX_FOLDERS = 50;
 
 let nextKey = 1;
 const newTask = (title = ""): Task => ({ key: nextKey++, title, details: "", due: "", showDetails: false });
 const newSection = (name = ""): Section => ({ key: nextKey++, name, tasks: [newTask()], pasting: null });
+const newFolder = (name = "", description = ""): FolderDraft => ({ key: nextKey++, name, description });
 
 function toSections(items: OutlineItem[]): Section[] {
   if (items.length === 0) return [newSection()];
@@ -54,13 +57,22 @@ const focusTask = (key: number) => requestAnimationFrame(() => document.getEleme
 export function ServiceChecklistEditor({
   template,
 }: {
-  template?: { id: string; name: string; description: string | null; active: boolean; items: OutlineItem[] };
+  template?: {
+    id: string;
+    name: string;
+    description: string | null;
+    active: boolean;
+    items: OutlineItem[];
+    folders: { name: string; description: string | null }[];
+  };
 }) {
   const router = useRouter();
   const [name, setName] = useState(template?.name ?? "");
   const [description, setDescription] = useState(template?.description ?? "");
   const [active, setActive] = useState(template?.active ?? true);
   const [sections, setSections] = useState<Section[]>(() => toSections(template?.items ?? []));
+  const [folders, setFolders] = useState<FolderDraft[]>(() => (template?.folders ?? []).map((f) => newFolder(f.name, f.description ?? "")));
+  const [pastingFolders, setPastingFolders] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const taskCount = sections.reduce((n, s) => n + s.tasks.filter((t) => t.title.trim()).length, 0);
@@ -122,6 +134,43 @@ export function ServiceChecklistEditor({
     if (lines.length) toast.success(`Added ${lines.length} task${lines.length === 1 ? "" : "s"}`);
   }
 
+  const updateFolder = (fi: number, patch: Partial<FolderDraft>) => setFolders((all) => all.map((f, i) => (i === fi ? { ...f, ...patch } : f)));
+
+  function addFolder() {
+    const f = newFolder();
+    setFolders((all) => [...all, f]);
+    requestAnimationFrame(() => document.getElementById(`folder-${f.key}`)?.focus());
+  }
+
+  function addPastedFolders() {
+    const lines = (pastingFolders ?? "")
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\s*[-*•]\s+/, "").trim())
+      .filter(Boolean);
+    setFolders((all) => [...all.filter((f) => f.name.trim() || f.description.trim()), ...lines.map((l) => newFolder(l))]);
+    setPastingFolders(null);
+    if (lines.length) toast.success(`Added ${lines.length} folder${lines.length === 1 ? "" : "s"}`);
+  }
+
+  /** The folders to save, or an error naming the first problem. */
+  function collectFolders(): { folders: { name: string; description: string | null }[] } | { error: string } {
+    const out = [];
+    const seen = new Set<string>();
+    for (const [fi, f] of folders.entries()) {
+      const name = f.name.replace(/\s+/g, " ").trim();
+      if (!name) {
+        if (f.description.trim()) return { error: `Give folder ${fi + 1} a name, or remove it` };
+        continue;
+      }
+      if (/[/\\]/.test(name)) return { error: `Folder names can't contain / or \\ (“${name}”)` };
+      if (seen.has(name.toLowerCase())) return { error: `There are two folders called “${name}”` };
+      seen.add(name.toLowerCase());
+      out.push({ name, description: f.description.trim() || null });
+    }
+    if (out.length > MAX_FOLDERS) return { error: `A checklist can have up to ${MAX_FOLDERS} folders` };
+    return { folders: out };
+  }
+
   /** The tasks to save, or an error naming the first problem. */
   function collect(): { items: { section: string | null; title: string; description: string | null; dueOffsetDays: number | null }[] } | { error: string } {
     const items = [];
@@ -148,15 +197,17 @@ export function ServiceChecklistEditor({
   function save() {
     const c = collect();
     if ("error" in c) return void toast.error(c.error);
+    const fc = collectFolders();
+    if ("error" in fc) return void toast.error(fc.error);
     startTransition(async () => {
       try {
         if (template) {
-          const r = await updateChecklistTemplateAction(template.id, { name, description, items: c.items, active });
+          const r = await updateChecklistTemplateAction(template.id, { name, description, items: c.items, folders: fc.folders, active });
           if (!r.ok) return void toast.error(r.error);
           toast.success("Checklist saved");
           router.refresh();
         } else {
-          const r = await createChecklistTemplateAction({ name, description, items: c.items });
+          const r = await createChecklistTemplateAction({ name, description, items: c.items, folders: fc.folders });
           if (!r.ok) return void toast.error(r.error);
           toast.success("Checklist created");
           router.push(`/admin/service-checklists/${r.data.id}`);
@@ -337,6 +388,92 @@ export function ServiceChecklistEditor({
         </Button>
       </div>
 
+      <div className="space-y-3">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold">Folders</h2>
+          <p className="text-sm text-muted-foreground">
+            Made in the client&apos;s Files when this checklist is added, inside a folder named after the checklist. Folders that are already
+            there are reused. “What goes in it” shows on the folder.
+          </p>
+        </div>
+        {folders.length > 0 && (
+          <ol className="divide-y rounded-lg border bg-card">
+            {folders.map((f, fi) => {
+              const label = f.name.trim() ? `“${f.name.trim()}”` : `folder ${fi + 1}`;
+              return (
+                <li key={f.key} className="grid grid-cols-[1rem_1fr_auto] items-center gap-x-2 gap-y-1.5 px-3 py-2">
+                  <Folder className="size-4 shrink-0 text-primary" aria-hidden />
+                  <Input
+                    id={`folder-${f.key}`}
+                    aria-label={`Folder ${fi + 1} name`}
+                    value={f.name}
+                    onChange={(e) => updateFolder(fi, { name: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        addFolder();
+                      }
+                    }}
+                    placeholder="Folder name, e.g. 03 – IRS & Tax Documents"
+                    maxLength={120}
+                    className="h-9 font-medium"
+                  />
+                  <div className="flex items-center gap-0.5">
+                    <Button variant="ghost" size="icon-sm" aria-label={`Move ${label} up`} disabled={fi === 0} onClick={() => setFolders((all) => move(all, fi, fi - 1))}>
+                      <ArrowUp />
+                    </Button>
+                    <Button variant="ghost" size="icon-sm" aria-label={`Move ${label} down`} disabled={fi === folders.length - 1} onClick={() => setFolders((all) => move(all, fi, fi + 1))}>
+                      <ArrowDown />
+                    </Button>
+                    <Button variant="ghost" size="icon-sm" aria-label={`Remove ${label}`} onClick={() => setFolders((all) => all.filter((_, i) => i !== fi))}>
+                      <Trash2 />
+                    </Button>
+                  </div>
+                  <Input
+                    aria-label={`What goes in ${label}`}
+                    value={f.description}
+                    onChange={(e) => updateFolder(fi, { description: e.target.value })}
+                    placeholder="What goes in it (optional), e.g. EIN letter, IRS correspondence"
+                    maxLength={500}
+                    className="col-start-2 h-8 text-sm text-muted-foreground"
+                  />
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        {pastingFolders !== null ? (
+          <div className="space-y-2 rounded-lg border p-3">
+            <Label htmlFor="paste-folders">Paste a list: one folder per line</Label>
+            <Textarea
+              id="paste-folders"
+              value={pastingFolders}
+              onChange={(e) => setPastingFolders(e.target.value)}
+              placeholder={"01 – Client Onboarding & Engagement\n02 – Application Form\n03 – IRS & Tax Documents"}
+              className="min-h-32 text-sm"
+              autoFocus
+            />
+            <div className="flex gap-2">
+              <Button size="sm" onClick={addPastedFolders} disabled={!pastingFolders.trim()}>
+                Add these folders
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setPastingFolders(null)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={addFolder}>
+              <FolderPlus /> Add folder
+            </Button>
+            <Button variant="ghost" onClick={() => setPastingFolders("")}>
+              <ClipboardPaste /> Paste a list
+            </Button>
+          </div>
+        )}
+      </div>
+
       {template && (
         <label className="flex items-center gap-2 text-sm">
           <Checkbox checked={active} onCheckedChange={(v) => setActive(Boolean(v))} />
@@ -354,9 +491,10 @@ export function ServiceChecklistEditor({
         )}
         <span className="text-sm text-muted-foreground tabular-nums">
           {taskCount} task{taskCount === 1 ? "" : "s"} in {sections.length} section{sections.length === 1 ? "" : "s"}
+          {folders.some((f) => f.name.trim()) && ` · ${folders.filter((f) => f.name.trim()).length} folders`}
         </span>
       </div>
-      {template && <p className="text-xs text-muted-foreground">Changes apply to checklists added from now on. Ones already in client workspaces keep their tasks.</p>}
+      {template && <p className="text-xs text-muted-foreground">Changes apply to checklists added from now on. Ones already in client workspaces keep their tasks and folders.</p>}
     </div>
   );
 }

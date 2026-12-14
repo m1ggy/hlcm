@@ -10,7 +10,28 @@
 // by Step Instruction Guide". Only the general steps were taken: no client's
 // numbers, logins or call notes.
 
-export type StarterChecklist = { name: string; description: string; outline: string };
+export type StarterChecklist = {
+  name: string;
+  description: string;
+  outline: string;
+  /** Made in the client's Files when the checklist is added. */
+  folders?: { name: string; description: string }[];
+};
+
+// CILA Step I folders, from the "Folder List" sheet of the team's
+// CRM_Proposed_Enhancements.xlsx (Step 2 and post-license are still blank there).
+const CILA_STEP_I_FOLDERS = [
+  ["01 – Client Onboarding & Engagement", "Welcome letter, signed Consulting Agreement, invoice and payment records, completed intake form, NPO registration and attendance confirmations, client briefing records"],
+  ["02 – CILA Licensure Application Form", "Official application form, completed application, signed application where required, supporting application information"],
+  ["03 – IRS & Tax Documents", "IRS EIN Determination Letter or EIN Confirmation Letter, relevant IRS correspondence"],
+  ["04 – Legal & Corporate Documents", "Articles of Incorporation or Organization, By-laws, corporate registration documents"],
+  ["05 – Required Statements, Attestations & Affidavits", "Required notarized statements, signed declarations concerning convictions and other applicable attestations"],
+  ["06 – Background Checks & Fingerprinting", "Illinois State Police fingerprint results, sealed-copy mailing records, delivery confirmation"],
+  ["07 – Governing Body Meeting Minutes & Mission Statement", "Minutes approving the pursuit of CILA licensure, approval of mission statement, final mission statement"],
+  ["08 – Policies & Procedures – HCBS Settings Rule", "Description of individuals served, philosophy of services, description of services, Attachment A, HCBS policies, policy reference matrix"],
+  ["09 – Cover Letters & Submission Documents", "Application submission cover letter, application fee cover letter, fingerprint results submission cover letter"],
+  ["10 – Final Application Packet & Submission Records", "Consolidated application packet, final checklist, approved documents, submission confirmations, mailing records, BALC correspondence and reviewer feedback"],
+].map(([name, description]) => ({ name, description }));
 
 const CILA_STEP_I = `# Client onboarding (P0)
 Client intake and engagement
@@ -543,7 +564,7 @@ Introduce the agency to local Concentra centers (referrals)
 > How: Only after joining the workers' comp networks`;
 
 export const STARTER_CHECKLISTS: StarterChecklist[] = [
-  { name: "CILA Step I", description: "From the signed consulting agreement to the Step II Advancement Notice.", outline: CILA_STEP_I },
+  { name: "CILA Step I", description: "From the signed consulting agreement to the Step II Advancement Notice.", outline: CILA_STEP_I, folders: CILA_STEP_I_FOLDERS },
   { name: "CILA Step II", description: "Program descriptions, sample records and the 23 Rule 115 policies, through the provisional license.", outline: CILA_STEP_II },
   { name: "CILA Step III", description: "DDD enrollment, personnel, staff checks and home readiness, through the first admission and full license.", outline: CILA_STEP_III },
   { name: "Home care agency opening", description: "Opening a non-medical home care agency in Illinois, months 1 to 4. Untick the franchise section for non-franchise clients.", outline: HOME_CARE_OPENING },
