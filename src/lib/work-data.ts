@@ -1,3 +1,4 @@
+import { liveTaskFolders } from "@/lib/file-folders";
 import { db, currentOrganization, currentWorkspaceTimezone } from "@/lib/db";
 import {
   activityWhere,
@@ -157,8 +158,6 @@ export async function getTaskDetail(scope: WorkScope, taskId: string) {
       },
       comments: { where: commentWhere(scope), orderBy: { createdAt: "asc" }, include: { author: userName } },
       activities: { where: activityWhere(scope), orderBy: { occurredAt: "desc" }, take: 50, include: { actor: userName } },
-      // Where its uploads also land (a checklist task's folder in Files).
-      folder: { select: { id: true, name: true, deletedAt: true, parent: { select: { name: true } } } },
       files: {
         // Trashed from Files (a folder-linked upload): gone from the task too.
         where: { deletedAt: null },
@@ -187,7 +186,9 @@ export async function getTaskDetail(scope: WorkScope, taskId: string) {
     ]);
     careOptions = { clients, caregivers };
   }
-  return { ...task, trackedHours, careOptions };
+  // Where its uploads can also land (a checklist task's folders in Files).
+  const folders = await liveTaskFolders(task.folderIds);
+  return { ...task, trackedHours, careOptions, folders };
 }
 
 export async function listMyWorkTasks(scope: WorkScope, userId: string) {

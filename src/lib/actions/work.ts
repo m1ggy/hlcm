@@ -10,7 +10,7 @@ import { recordAudit } from "@/lib/audit";
 import { saveUploadedFile, deleteStoredFile } from "@/lib/storage";
 import { MAX_FILE_BYTES, cleanFileDescription, fileTooLargeMessage } from "@/lib/file-limits";
 import { UserFacingError } from "@/lib/user-facing-error";
-import { LIBRARY_ID } from "@/lib/file-folders";
+import { LIBRARY_ID, liveTaskFolders, pickUploadFolder } from "@/lib/file-folders";
 import { trashFiles } from "@/lib/file-trash";
 import { hasCare } from "@/lib/workspace-kind";
 import { INCIDENT_CATEGORY_LABELS } from "@/lib/visits";
@@ -236,11 +236,13 @@ export async function uploadWorkTaskFileAction(taskId: string, formData: FormDat
     if (!(file instanceof File) || file.size === 0) throw new UserFacingError("Choose a file to upload");
     if (file.size > MAX_FILE_BYTES) throw new UserFacingError(fileTooLargeMessage());
     const description = cleanFileDescription(formData.get("description"));
-    // A checklist task linked to a folder: the file also lands in that folder
-    // of the workspace's Files (one file, shown in both places). A folder
-    // that's been trashed is skipped.
-    const folder = await db.workTask.findUnique({ where: { id: taskId }, select: { folder: { select: { id: true, library: true, deletedAt: true } } } });
-    const folderId = folder?.folder?.library && !folder.folder.deletedAt ? folder.folder.id : null;
+    // A checklist task with folders: the file also lands in one of them in
+    // the workspace's Files (one file, shown in both places). The uploader
+    // picks which (folderId); otherwise the task's first. There's no "task
+    // only" while it has folders. Folders that are gone or trashed are skipped.
+    const row = await db.workTask.findUnique({ where: { id: taskId }, select: { folderIds: true } });
+    const live = await liveTaskFolders(row?.folderIds ?? []);
+    const folderId = pickUploadFolder(live, formData.get("folderId"));
     const { storageKey, sizeBytes, generation } = await saveUploadedFile(file);
     const mimeType = file.type || "application/octet-stream";
     const asset = await db.fileAsset.create({

@@ -328,11 +328,14 @@ function TaskBody({
     setStaged(files);
   }
 
-  function send(files: File[], description: string) {
+  function send(files: File[], description: string, folderId?: string) {
     // Always "ok" so run() reloads the task; reportBatch has already said
     // what failed.
     run(async () => {
-      const outcome = await uploadMany("workTask", task.id, files, description.trim() ? { description } : undefined);
+      const extra: Record<string, string> = {};
+      if (description.trim()) extra.description = description;
+      if (folderId) extra.folderId = folderId;
+      const outcome = await uploadMany("workTask", task.id, files, extra);
       reportBatch(outcome);
       if (outcome.uploaded.length === 1 && outcome.failed.length === 0 && !outcome.cancelled) toast.success("File added");
       return { ok: true as const, data: undefined };
@@ -673,28 +676,35 @@ function TaskBody({
             }}
           />
         </div>
-        {task.folder && !task.folder.deletedAt && (
-          <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+        {task.folders.length > 0 && (
+          <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
             <FolderOpen className="size-3.5 shrink-0 text-primary" aria-hidden />
-            <span className="shrink-0">Files added here also go to</span>
-            {workspace ? (
-              <span className="truncate font-medium text-foreground">{task.folder.name}</span>
-            ) : (
-              <a href={`/files?folder=${task.folder.id}`} className="truncate font-medium text-primary hover:underline" title={[task.folder.parent?.name, task.folder.name].filter(Boolean).join(" › ")}>
-                Files › {task.folder.parent ? `${task.folder.parent.name} › ` : ""}
-                {task.folder.name}
-              </a>
-            )}
+            <span className="shrink-0">{task.folders.length === 1 ? "Files added here also go to" : "Files added here also go to one of these (you pick when adding):"}</span>
+            {task.folders.map((f, i) => (
+              <span key={f.id} className="flex min-w-0 items-center gap-1.5">
+                {workspace ? (
+                  <span className="truncate font-medium text-foreground">{f.name}</span>
+                ) : (
+                  <a href={`/files?folder=${f.id}`} className="truncate font-medium text-primary hover:underline" title={[f.parentName, f.name].filter(Boolean).join(" › ")}>
+                    {task.folders.length === 1 && "Files › "}
+                    {task.folders.length === 1 && f.parentName ? `${f.parentName} › ` : ""}
+                    {f.name}
+                  </a>
+                )}
+                {i < task.folders.length - 1 && <span aria-hidden>·</span>}
+              </span>
+            ))}
           </p>
         )}
         <UploadProgress status={uploadStatus} onCancel={cancelUpload} />
         <UploadDialog
           files={staged}
           onCancel={() => setStaged(null)}
-          onUpload={(description) => {
+          folders={task.folders.map((f) => ({ id: f.id, label: f.name }))}
+          onUpload={(description, folderId) => {
             if (!staged) return;
             setStaged(null);
-            send(staged, description);
+            send(staged, description, folderId);
           }}
         />
         {task.files.length === 0 ? (

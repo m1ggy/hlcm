@@ -385,3 +385,26 @@ export async function removeChecklistFolders(tx: TenantTx, rootId: string): Prom
   await tx.fileFolder.deleteMany({ where: { id: { in: ids } } });
   return true;
 }
+
+/**
+ * A checklist task's folders that still exist in the workspace's Files (not
+ * trashed), in the task's order: the first is the default for uploads.
+ */
+export async function liveTaskFolders(folderIds: string[]): Promise<{ id: string; name: string; parentName: string | null }[]> {
+  if (folderIds.length === 0) return [];
+  const rows = await db.fileFolder.findMany({
+    where: { id: { in: folderIds }, library: true, deletedAt: null },
+    select: { id: true, name: true, parent: { select: { name: true } } },
+  });
+  const byId = new Map(rows.map((r) => [r.id, { id: r.id, name: r.name, parentName: r.parent?.name ?? null }]));
+  return folderIds.map((id) => byId.get(id)).filter((f): f is NonNullable<typeof f> => Boolean(f));
+}
+
+/**
+ * Which of a task's live folders an upload goes in: the one picked, else the
+ * first. A task with folders always files its uploads in one; only a task
+ * without any keeps them on the task alone.
+ */
+export function pickUploadFolder(live: { id: string }[], picked: unknown): string | null {
+  return (live.find((f) => f.id === picked) ?? live[0])?.id ?? null;
+}

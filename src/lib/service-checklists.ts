@@ -5,7 +5,7 @@ import { DEFAULT_TIMEZONE } from "@/lib/time-entries";
 import { recordAudit } from "@/lib/audit";
 import { UserFacingError } from "@/lib/user-facing-error";
 import { MAX_CHECKLIST_ITEMS, NO_MOVEMENT_WORKING_DAYS, addDays, checklistProgress, parseOutline, workingDaysBetween, type ChecklistRow, type OutlineItem } from "@/lib/checklist-outline";
-import { RETIRED_STARTER_NAMES, STARTER_CHECKLISTS, starterTaskFolder } from "@/lib/checklist-starters";
+import { RETIRED_STARTER_NAMES, STARTER_CHECKLISTS, starterTaskFolders } from "@/lib/checklist-starters";
 import { isOverdue, type WorkTaskStatus } from "@/lib/work";
 import { LIBRARY_ID, cleanFolderName, makeChecklistFolders, removeChecklistFolders } from "@/lib/file-folders";
 import {
@@ -54,6 +54,8 @@ function outlineItems(outline: string): OutlineItem[] {
   return items;
 }
 
+export const MAX_TASK_FOLDERS = 10;
+
 // The editor's form sends items as a list; the starter checklists and older
 // callers still send the text outline. Either becomes the same rows.
 const itemSchema = z.object({
@@ -71,22 +73,21 @@ const itemSchema = z.object({
     .optional()
     .transform((s) => (s?.trim() ? s.trim() : null)),
   dueOffsetDays: z.number().int().min(0, "Due days can't be negative").max(999, "Due days go up to 999").nullable().optional().transform((n) => n ?? null),
-  /** One of the template's folder names: the task's uploads land there too. */
-  folder: z
-    .string()
-    .max(200)
-    .nullable()
+  /** Template folder names the task's uploads can land in (first = default). */
+  folders: z
+    .array(z.string().max(200))
+    .max(MAX_TASK_FOLDERS, `A task can go to up to ${MAX_TASK_FOLDERS} folders`)
     .optional()
-    .transform((s) => (s?.trim() ? s.trim() : null)),
+    .transform((list) => (list ?? []).map((n) => n.trim()).filter(Boolean)),
 });
 const itemsSchema = z.array(itemSchema).max(MAX_CHECKLIST_ITEMS, `A checklist can have up to ${MAX_CHECKLIST_ITEMS} items`);
 
-type ItemRow = OutlineItem & { folder?: string | null };
+type ItemRow = OutlineItem & { folders?: string[] };
 
-/** Points each item's folder at one of `folders` (by name, ignoring case), or null. */
+/** Keeps each item's folders that are among the template's (by name, ignoring case), once each, in order. */
 function linkItemFolders<T extends ItemRow>(items: T[], folders: ChecklistFolder[]): T[] {
   const byName = new Map(folders.map((f) => [f.name.toLowerCase(), f.name]));
-  return items.map((i) => ({ ...i, folder: (i.folder && byName.get(i.folder.toLowerCase())) || null }));
+  return items.map((i) => ({ ...i, folders: [...new Set((i.folders ?? []).map((n) => byName.get(n.toLowerCase())).filter((n): n is string => Boolean(n)))] }));
 }
 
 function templateItems(input: { outline?: string; items?: unknown }): ItemRow[] | null {
@@ -149,7 +150,7 @@ export async function listChecklistTemplates(opts: { includeInactive?: boolean }
   const rows = await db.workChecklistTemplate.findMany({
     where: opts.includeInactive ? {} : { active: true },
     orderBy: [{ active: "desc" }, { name: "asc" }],
-    select: { id: true, name: true, description: true, active: true, updatedAt: true, folders: true, items: { orderBy: { sortOrder: "asc" }, select: { id: true, section: true, title: true, dueOffsetDays: true, folder: true } } },
+    select: { id: true, name: true, description: true, active: true, updatedAt: true, folders: true, items: { orderBy: { sortOrder: "asc" }, select: { id: true, section: true, title: true, dueOffsetDays: true, folders: true } } },
   });
   return rows.map((r) => ({ ...r, folders: templateFolders(r.folders) }));
 }
@@ -250,7 +251,7 @@ export async function deleteChecklistTemplate(actor: TemplateActor, id: string) 
 export async function addStarterChecklists(actor: TemplateActor) {
   requireTemplateManager(actor);
   const have = new Map(
-    (await db.workChecklistTemplate.findMany({ select: { id: true, name: true, folders: true, items: { select: { id: true, title: true, folder: true } } } })).map((t) => [
+    (await db.workChecklistTemplate.findMany({ select: { id: true, name: true, folders: true, items: { select: { id: true, title: true, folders: true } } } })).map((t) => [
       t.name.toLowerCase(),
       t,
     ])
@@ -267,15 +268,17 @@ export async function addStarterChecklists(actor: TemplateActor) {
       }
       const folderNames = new Set((s.folders ?? []).map((f) => f.name));
       for (const item of existing.items) {
-        const folder = starterTaskFolder(s, item.title);
-        if (item.folder || !folder || !folderNames.has(folder)) continue;
-        await db.workChecklistItemTemplate.update({ where: { id: item.id }, data: { folder } });
+        const wanted = starterTaskFolders(s, item.title).filter((f) => folderNames.has(f));
+        // Unlinked, or linked only to some of the starter's folders (an older
+        // copy): link it to all of them. Anything changed by hand stays.
+        if (wanted.length <= item.folders.length || !item.folders.every((f) => wanted.includes(f))) continue;
+        await db.workChecklistItemTemplate.update({ where: { id: item.id }, data: { folders: wanted } });
         changed = true;
       }
       if (changed) added.push(`${s.name} folders`);
       continue;
     }
-    const items = parseOutline(s.outline).items.map((i) => ({ ...i, folder: starterTaskFolder(s, i.title) }));
+    const items = parseOutline(s.outline).items.map((i) => ({ ...i, folders: starterTaskFolders(s, i.title) }));
     await createChecklistTemplate(actor, { name: s.name, description: s.description, items, folders: s.folders });
     added.push(s.name);
   }
@@ -363,7 +366,7 @@ export async function addChecklistToWorkspace(actor: AssignmentActor, input: Add
         },
       });
       // Premade folders, in the same transaction: all or nothing. Made
-      // first so each task can point at its folder.
+      // first so each task can point at its folders.
       let folderResult: Awaited<ReturnType<typeof makeChecklistFolders>> | null = null;
       if (folders.length) {
         folderResult = await makeChecklistFolders(tx, projectName, folders, creatorId);
@@ -377,7 +380,7 @@ export async function addChecklistToWorkspace(actor: AssignmentActor, input: Add
             title: item.title,
             description: item.description,
             section: item.section,
-            folderId: (item.folder && folderResult?.ids[item.folder.toLowerCase()]) || null,
+            folderIds: item.folders.map((n) => folderResult?.ids[n.toLowerCase()]).filter((id): id is string => Boolean(id)),
             dueDate: due(item.dueOffsetDays),
             clientVisible: true,
             sortOrder: i + 1,

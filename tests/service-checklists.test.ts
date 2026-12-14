@@ -18,6 +18,7 @@ import {
   updateChecklistTemplate,
 } from "@/lib/service-checklists";
 import { notificationPath } from "@/lib/notifications";
+import { liveTaskFolders, pickUploadFolder } from "@/lib/file-folders";
 
 // Service checklists (docs/service-checklists-plan.md, Phase 1): templates in
 // the managing company, "Add checklist" into a client workspace, the
@@ -371,29 +372,39 @@ describe("premade folders", () => {
 });
 
 describe("tasks linked to folders", () => {
-  it("ships CILA Step I with its tasks linked, and links an older copy's tasks", async () => {
+  const STATEMENTS = "Prepare the required statements, attestations, governing body minutes and mission statement";
+
+  it("ships CILA Step I with its tasks linked, some to two folders, and links an older copy's tasks", async () => {
     await inHome(async () => {
       const t = (await listChecklistTemplates()).find((x) => x.name === "CILA Step I")!;
-      expect(t.items.find((i) => i.title === "Prepare and file the FEIN request")?.folder).toBe("03 – IRS & Tax Documents");
-      expect(t.items.find((i) => i.title === "NPO Session 1")?.folder).toBe("01 – Client Onboarding & Engagement");
-      expect(t.items.find((i) => i.title === "Conduct the Technical Assistance session")?.folder).toBeNull();
-      // An older copy without links gets them; one already linked is left alone.
-      await prisma.workChecklistItemTemplate.updateMany({ where: { templateId: t.id }, data: { folder: null } });
+      const of = (title: string) => t.items.find((i) => i.title === title)?.folders;
+      expect(of("Prepare and file the FEIN request")).toEqual(["03 – IRS & Tax Documents"]);
+      expect(of("NPO Session 1")).toEqual(["01 – Client Onboarding & Engagement"]);
+      expect(of(STATEMENTS)).toEqual(["05 – Required Statements, Attestations & Affidavits", "07 – Governing Body Meeting Minutes & Mission Statement"]);
+      expect(of("Conduct the Technical Assistance session")).toEqual([]);
+      // An older copy: unlinked tasks get their folders, a task with only the
+      // first of two gets the second, and one changed by hand is left alone.
+      await prisma.workChecklistItemTemplate.updateMany({ where: { templateId: t.id }, data: { folders: [] } });
+      await prisma.workChecklistItemTemplate.updateMany({ where: { templateId: t.id, title: STATEMENTS }, data: { folders: ["05 – Required Statements, Attestations & Affidavits"] } });
+      await prisma.workChecklistItemTemplate.updateMany({ where: { templateId: t.id, title: "NPO Session 1" }, data: { folders: ["10 – Final Application Packet & Submission Records"] } });
       expect(await addStarterChecklists({ userId: ada, role: "ADMIN" })).toEqual(["CILA Step I folders"]);
-      expect((await listChecklistTemplates()).find((x) => x.id === t.id)!.items.filter((i) => i.folder)).toHaveLength(29);
+      const after = (await listChecklistTemplates()).find((x) => x.id === t.id)!.items;
+      expect(after.filter((i) => i.folders.length)).toHaveLength(29);
+      expect(after.find((i) => i.title === STATEMENTS)?.folders).toHaveLength(2);
+      expect(after.find((i) => i.title === "NPO Session 1")?.folders).toEqual(["10 – Final Application Packet & Submission Records"]);
       expect(await addStarterChecklists({ userId: ada, role: "ADMIN" })).toEqual([]);
     });
   });
 
-  it("keeps a task's folder only if it's one of the template's folders", async () => {
+  it("keeps only a task's folders that are the template's, once each, in order", async () => {
     await inHome(async () => {
       const t = await createChecklistTemplate(
         { userId: ada, role: "ADMIN" },
         {
           name: "Linked",
           items: [
-            { title: "Get the EIN", folder: "02 – irs & tax" },
-            { title: "Nowhere", folder: "Not a folder" },
+            { title: "Get the EIN", folders: ["02 – irs & tax", "Not a folder", "01 – ONBOARDING", "02 – IRS & Tax"] },
+            { title: "Nowhere", folders: ["Not a folder"] },
             { title: "Plain" },
           ],
           folders: [
@@ -403,23 +414,30 @@ describe("tasks linked to folders", () => {
         }
       );
       const items = (await listChecklistTemplates()).find((x) => x.id === t.id)!.items;
-      expect(items.map((i) => i.folder)).toEqual(["02 – IRS & Tax", null, null]);
+      expect(items.map((i) => i.folders)).toEqual([["02 – IRS & Tax", "01 – Onboarding"], [], []]);
     });
   });
 
-  it("points each task at its folder in the client's Files, and deleting the task keeps the file there", async () => {
+  it("points each task at its folders in the client's Files, and deleting the task keeps the file there", async () => {
     const c = tenantDb(CLIENT.id);
     const t = (await inHome(() => listChecklistTemplates())).find((x) => x.name === "Linked")!;
     const a = await inHome(() => addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id, name: "Linked run" }));
-    const tasks = await c.workTask.findMany({ where: { projectId: a.project.id }, orderBy: { sortOrder: "asc" }, select: { id: true, folder: { select: { name: true, parent: { select: { name: true } } } } } });
-    expect(tasks.map((x) => x.folder && `${x.folder.parent?.name}/${x.folder.name}`)).toEqual(["Linked run/02 – IRS & Tax", null, null]);
+    const tasks = await c.workTask.findMany({ where: { projectId: a.project.id }, orderBy: { sortOrder: "asc" }, select: { id: true, folderIds: true } });
+    const live = await inClient(() => liveTaskFolders(tasks[0].folderIds));
+    expect(live.map((f) => `${f.parentName}/${f.name}`)).toEqual(["Linked run/02 – IRS & Tax", "Linked run/01 – Onboarding"]);
+    expect(tasks.slice(1).map((x) => x.folderIds)).toEqual([[], []]);
+
+    // A trashed folder drops out; the rest stay in order.
+    await c.fileFolder.update({ where: { id: live[0].id }, data: { deletedAt: new Date() } });
+    expect((await inClient(() => liveTaskFolders(tasks[0].folderIds))).map((f) => f.name)).toEqual(["01 – Onboarding"]);
+    await c.fileFolder.update({ where: { id: live[0].id }, data: { deletedAt: null } });
 
     // Without folders, no links.
     const n = await inHome(() => addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id, name: "Linked bare", makeFolders: false }));
-    expect(await c.workTask.count({ where: { projectId: n.project.id, folderId: { not: null } } })).toBe(0);
+    expect(await c.workTask.count({ where: { projectId: n.project.id, NOT: { folderIds: { isEmpty: true } } } })).toBe(0);
 
-    // A file uploaded on the task is in the folder too; deleting the task leaves it in Files.
-    const folderId = (await c.workTask.findUniqueOrThrow({ where: { id: tasks[0].id } })).folderId!;
+    // A file uploaded on the task is in a folder too; deleting the task leaves it in Files.
+    const folderId = live[1].id;
     const file = await inClient(() =>
       c.fileAsset.create({
         data: { workTaskId: tasks[0].id, library: true, folderId, fileName: "ein.pdf", storageKey: "org/test/ein2.pdf", mimeType: "application/pdf", sizeBytes: 1, uploadedById: moActor.userId },
@@ -427,5 +445,14 @@ describe("tasks linked to folders", () => {
     );
     await inClient(() => deleteTask(moActor, tasks[0].id));
     expect(await c.fileAsset.findUnique({ where: { id: file.id }, select: { folderId: true, workTaskId: true } })).toEqual({ folderId, workTaskId: null });
+  });
+
+  it("puts an upload in the folder picked, else the first; never none while the task has folders", () => {
+    const live = [{ id: "a" }, { id: "b" }];
+    expect(pickUploadFolder(live, "b")).toBe("b");
+    expect(pickUploadFolder(live, null)).toBe("a");
+    expect(pickUploadFolder(live, "gone")).toBe("a");
+    expect(pickUploadFolder(live, "none")).toBe("a");
+    expect(pickUploadFolder([], "b")).toBeNull();
   });
 });

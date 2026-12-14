@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, ClipboardPaste, FileText, Folder, FolderPlus, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ClipboardPaste, FileText, Folder, FolderPlus, Plus, Trash2, X } from "lucide-react";
 import { MAX_CHECKLIST_ITEMS, groupBySection, type OutlineItem } from "@/lib/checklist-outline";
 import { createChecklistTemplateAction, deleteChecklistTemplateAction, updateChecklistTemplateAction } from "@/lib/actions/service-checklists";
 import { unexpectedErrorMessage } from "@/lib/action-result";
@@ -12,23 +12,22 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { cn } from "@/lib/utils";
 
 // A service checklist as a form: sections, each with its tasks in order.
 // Every task has a name, optional details and an optional "due N days after
 // the start date". No special typing to learn (docs/service-checklists-plan.md).
 
-type Task = { key: number; title: string; details: string; due: string; showDetails: boolean; folder: string };
+type Task = { key: number; title: string; details: string; due: string; showDetails: boolean; folders: string[] };
 type Section = { key: number; name: string; tasks: Task[]; pasting: string | null };
 type FolderDraft = { key: number; name: string; description: string };
 const MAX_FOLDERS = 50;
 
 let nextKey = 1;
-const newTask = (title = ""): Task => ({ key: nextKey++, title, details: "", due: "", showDetails: false, folder: "" });
+const newTask = (title = ""): Task => ({ key: nextKey++, title, details: "", due: "", showDetails: false, folders: [] });
 const newSection = (name = ""): Section => ({ key: nextKey++, name, tasks: [newTask()], pasting: null });
 const newFolder = (name = "", description = ""): FolderDraft => ({ key: nextKey++, name, description });
 
-type EditorItem = OutlineItem & { folder?: string | null };
+type EditorItem = OutlineItem & { folders?: string[] };
 
 function toSections(items: EditorItem[]): Section[] {
   if (items.length === 0) return [newSection()];
@@ -42,7 +41,7 @@ function toSections(items: EditorItem[]): Section[] {
       details: i.description ?? "",
       due: i.dueOffsetDays != null ? String(i.dueOffsetDays) : "",
       showDetails: Boolean(i.description),
-      folder: i.folder ?? "",
+      folders: i.folders ?? [],
     })),
   }));
 }
@@ -144,7 +143,7 @@ export function ServiceChecklistEditor({
     // Renaming a folder keeps its tasks pointing at it.
     if (patch.name !== undefined && before) {
       const after = patch.name.trim();
-      setSections((all) => all.map((s) => ({ ...s, tasks: s.tasks.map((t) => (t.folder === before ? { ...t, folder: after } : t)) })));
+      setSections((all) => all.map((s) => ({ ...s, tasks: s.tasks.map((t) => ({ ...t, folders: t.folders.map((f) => (f === before ? after : f)) })) })));
     }
   }
 
@@ -188,7 +187,7 @@ export function ServiceChecklistEditor({
 
   /** The tasks to save, or an error naming the first problem. */
   function collect():
-    | { items: { section: string | null; title: string; description: string | null; dueOffsetDays: number | null; folder: string | null }[] }
+    | { items: { section: string | null; title: string; description: string | null; dueOffsetDays: number | null; folders: string[] }[] }
     | { error: string } {
     const items = [];
     for (const s of sections) {
@@ -203,8 +202,9 @@ export function ServiceChecklistEditor({
           due = Number(t.due);
           if (!Number.isInteger(due) || due < 0 || due > 999) return { error: `Due days for ${where} must be a whole number from 0 to 999` };
         }
-        const folder = folderNames.find((n) => n.toLowerCase() === t.folder.trim().toLowerCase()) ?? null;
-        items.push({ section: s.name.trim() || null, title: t.title.trim(), description: t.details.trim() || null, dueOffsetDays: due, folder });
+        // Only folders still in the list (one removed above drops off its tasks).
+        const taskFolders = t.folders.filter((f) => folderNames.includes(f));
+        items.push({ section: s.name.trim() || null, title: t.title.trim(), description: t.details.trim() || null, dueOffsetDays: due, folders: taskFolders });
       }
     }
     if (items.length === 0) return { error: "Add at least one task" };
@@ -354,26 +354,52 @@ export function ServiceChecklistEditor({
                       </div>
                     </div>
                     {folderNames.length > 0 && (
-                      <label className="ml-8 flex items-center gap-2 text-sm text-muted-foreground" title="Files added to this task also go to this folder">
+                      <div className="ml-8 flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
                         <Folder className="size-4 shrink-0" aria-hidden />
-                        <span className="shrink-0">Files go to</span>
-                        <select
-                          aria-label={`Folder for ${label}`}
-                          value={folderNames.includes(t.folder) ? t.folder : ""}
-                          onChange={(e) => updateTask(si, ti, { folder: e.target.value })}
-                          className={cn(
-                            "h-8 w-full max-w-md truncate rounded-md border border-input bg-background px-2 text-sm",
-                            folderNames.includes(t.folder) ? "text-foreground" : "text-muted-foreground"
-                          )}
-                        >
-                          <option value="">No folder (task only)</option>
-                          {folderNames.map((n) => (
-                            <option key={n} value={n}>
-                              {n}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                        <span className="mr-0.5 shrink-0">Files go to</span>
+                        {(() => {
+                          const chosen = t.folders.filter((f) => folderNames.includes(f));
+                          const left = folderNames.filter((n) => !chosen.includes(n));
+                          return (
+                            <>
+                              {chosen.length === 0 && <span className="italic">no folder (task only)</span>}
+                              {chosen.map((f, i) => (
+                                <span
+                                  key={f}
+                                  className="inline-flex h-7 max-w-full items-center gap-1 rounded-md border bg-teal-50 pr-0.5 pl-2 text-foreground dark:bg-teal-950/40"
+                                  title={i === 0 && chosen.length > 1 ? "Picked to start with when someone adds a file" : undefined}
+                                >
+                                  <span className="truncate">{f}</span>
+                                  {i === 0 && chosen.length > 1 && <span className="shrink-0 text-xs text-muted-foreground">(default)</span>}
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${f} from ${label}`}
+                                    onClick={() => updateTask(si, ti, { folders: chosen.filter((x) => x !== f) })}
+                                    className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground"
+                                  >
+                                    <X className="size-3.5" />
+                                  </button>
+                                </span>
+                              ))}
+                              {left.length > 0 && (
+                                <select
+                                  aria-label={`Add a folder to ${label}`}
+                                  value=""
+                                  onChange={(e) => e.target.value && updateTask(si, ti, { folders: [...chosen, e.target.value] })}
+                                  className="h-7 max-w-64 truncate rounded-md border border-dashed border-input bg-background px-2 text-sm text-muted-foreground"
+                                >
+                                  <option value="">{chosen.length ? "+ Another folder…" : "+ Add a folder…"}</option>
+                                  {left.map((n) => (
+                                    <option key={n} value={n}>
+                                      {n}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
                     )}
                     {t.showDetails && (
                       <Textarea
@@ -433,8 +459,8 @@ export function ServiceChecklistEditor({
           <h2 className="text-base font-semibold">Folders</h2>
           <p className="text-sm text-muted-foreground">
             Made in the client&apos;s Files when this checklist is added, inside a folder named after the checklist. Folders that are already
-            there are reused. “What goes in it” shows on the folder. Pick a folder on a task above and the files added to that task land
-            in it too.
+            there are reused. “What goes in it” shows on the folder. Give a task one or more folders above: whoever adds a file to the task
+            picks which one it goes in (the first is picked to start with).
           </p>
         </div>
         {folders.length > 0 && (

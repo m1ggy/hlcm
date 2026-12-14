@@ -16,7 +16,7 @@ export type StarterChecklist = {
   outline: string;
   /** Made in the client's Files when the checklist is added. */
   folders?: { name: string; description: string }[];
-  /** Folder name → the tasks (by title) whose uploads land in it. */
+  /** Folder name → the tasks (by title) whose uploads can land in it. A task can be in several. */
   taskFolders?: Record<string, string[]>;
 };
 
@@ -35,7 +35,7 @@ const CILA_STEP_I_FOLDERS = [
   ["10 – Final Application Packet & Submission Records", "Consolidated application packet, final checklist, approved documents, submission confirmations, mailing records, BALC correspondence and reviewer feedback"],
 ].map(([name, description]) => ({ name, description }));
 
-const [F01, F02, F03, F04, F05, F06, , F08, F09, F10] = CILA_STEP_I_FOLDERS.map((f) => f.name);
+const [F01, F02, F03, F04, F05, F06, F07, F08, F09, F10] = CILA_STEP_I_FOLDERS.map((f) => f.name);
 // Tasks that make no document (domain setup, mock interviews…) stay unlinked.
 const CILA_STEP_I_TASK_FOLDERS: Record<string, string[]> = {
   [F01]: [
@@ -55,6 +55,8 @@ const CILA_STEP_I_TASK_FOLDERS: Record<string, string[]> = {
   [F04]: ["Check entity name availability", "Apply for Articles for the selected entity", "Develop bylaws, consents and minutes"],
   [F05]: ["Prepare the required statements, attestations, governing body minutes and mission statement"],
   [F06]: ["Background check"],
+  // Same task as 05: the minutes and mission statement go here, the attestations there.
+  [F07]: ["Prepare the required statements, attestations, governing body minutes and mission statement", "Develop bylaws, consents and minutes"],
   [F08]: ["Prepare the CILA policies (Parts 115, 116, 50 and 120)"],
   [F09]: ["Nonrefundable application fee ($200)"],
   [F10]: [
@@ -609,8 +611,9 @@ export const STARTER_CHECKLISTS: StarterChecklist[] = [
 /** Earlier starters these replace: "Add starter checklists" turns them off (it never deletes them). */
 export const RETIRED_STARTER_NAMES = ["CILA Step I application", "CILA Step II application"];
 
-/** A starter task's folder, by its title. */
-export function starterTaskFolder(starter: StarterChecklist, title: string): string | null {
-  for (const [folder, titles] of Object.entries(starter.taskFolders ?? {})) if (titles.includes(title)) return folder;
-  return null;
+/** A starter task's folders, by its title, in the folder list's order. */
+export function starterTaskFolders(starter: StarterChecklist, title: string): string[] {
+  return Object.entries(starter.taskFolders ?? {})
+    .filter(([, titles]) => titles.includes(title))
+    .map(([folder]) => folder);
 }
