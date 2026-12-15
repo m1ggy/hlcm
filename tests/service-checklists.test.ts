@@ -18,7 +18,8 @@ import {
   updateChecklistTemplate,
 } from "@/lib/service-checklists";
 import { notificationPath } from "@/lib/notifications";
-import { liveTaskFolders, pickUploadFolder, versionAuditTarget } from "@/lib/file-folders";
+import { listFolders, liveTaskFolders, pickUploadFolder, taskHasFile, versionAuditTarget, LIBRARY_ID } from "@/lib/file-folders";
+import { getProject, getTaskDetail } from "@/lib/work-data";
 
 // Service checklists (docs/service-checklists-plan.md, Phase 1): templates in
 // the managing company, "Add checklist" into a client workspace, the
@@ -354,6 +355,20 @@ describe("premade folders", () => {
     expect((await library()).some((f) => f.id === pre.id)).toBe(true);
   });
 
+  it("gives a second copy of a checklist its own folder, removed with it", async () => {
+    const t = (await inHome(() => listChecklistTemplates())).find((x) => x.name === "Foldered")!;
+    const a = await inHome(() => addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id, name: "Twice" }));
+    const b = await inHome(() => addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id, name: "Twice" }));
+    const all = await library();
+    const first = all.find((f) => !f.parentId && f.name === "Twice")!;
+    const second = all.find((f) => !f.parentId && f.name === "Twice (2)")!;
+    expect(all.filter((f) => f.parentId === second.id)).toHaveLength(2);
+    expect((await inHome(() => removeWorkspaceChecklist(asMo(), CLIENT.id, b.project.id))).foldersRemoved).toBe(true);
+    expect((await library()).some((f) => f.id === second.id)).toBe(false);
+    expect((await inHome(() => removeWorkspaceChecklist(asMo(), CLIENT.id, a.project.id))).foldersRemoved).toBe(true);
+    expect((await library()).some((f) => f.id === first.id)).toBe(false);
+  });
+
   it("keeps the folders when a file has been put in them", async () => {
     const c = tenantDb(CLIENT.id);
     const t = (await inHome(() => listChecklistTemplates())).find((x) => x.name === "Foldered")!;
@@ -463,5 +478,58 @@ describe("tasks linked to folders", () => {
     expect(versionAuditTarget({ ...base, clientId: "c1" })).toEqual({ entityType: "Client", entityId: "c1" });
     expect(versionAuditTarget({ ...base, taskId: "t1" })).toEqual({ entityType: "Task", entityId: "t1" });
     expect(versionAuditTarget(base)).toEqual({ entityType: "FileAsset", entityId: "f1" });
+  });
+});
+
+describe("tasks that need a file", () => {
+  it("can't be finished until a file is on the task or in its folder, and counts files put straight in the folder", async () => {
+    const c = tenantDb(CLIENT.id);
+    const t = await inHome(() =>
+      createChecklistTemplate(
+        { userId: ada, role: "ADMIN" },
+        {
+          name: "Needs files",
+          items: [{ title: "Upload the EIN letter", folders: ["IRS"], needsFile: true }, { title: "Say hello" }],
+          folders: [{ name: "IRS" }],
+        }
+      )
+    );
+    expect((await inHome(() => listChecklistTemplates())).find((x) => x.id === t.id)!.items.map((i) => i.needsFile)).toEqual([true, false]);
+    const a = await inHome(() => addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id }));
+    const [ein, hello] = await c.workTask.findMany({ where: { projectId: a.project.id }, orderBy: { sortOrder: "asc" }, select: { id: true, needsFile: true, folderIds: true } });
+    expect([ein.needsFile, hello.needsFile]).toEqual([true, false]);
+
+    // Waiting: the list and the task say so, the folder says what fills it, and it can't be finished.
+    let project = await inClient(() => getProject(moActor.scope, a.project.id));
+    expect(project!.tasks.map((x) => x.waitingOnFile)).toEqual([true, false]);
+    const irs = (await inClient(() => listFolders({ kind: "library", id: LIBRARY_ID }))).find((f) => f.id === ein.folderIds[0])!;
+    expect(irs.tasks).toEqual([{ id: ein.id, projectId: a.project.id, title: "Upload the EIN letter", done: false }]);
+    await expect(inClient(() => updateTask(valActor, ein.id, { status: "DONE" }))).rejects.toThrow(/needs a file/);
+    await inClient(() => updateTask(valActor, hello.id, { status: "DONE" }));
+
+    // A file dropped straight into its folder on the Files page counts, and shows on the task.
+    await inClient(() =>
+      c.fileAsset.create({
+        data: { library: true, folderId: ein.folderIds[0], fileName: "ein-letter.pdf", storageKey: "org/test/ein-letter.pdf", mimeType: "application/pdf", sizeBytes: 1, uploadedById: moActor.userId },
+      })
+    );
+    expect(await inClient(() => taskHasFile(ein.id, ein.folderIds))).toBe(true);
+    const detail = await inClient(() => getTaskDetail(valActor.scope, ein.id));
+    expect(detail!.folderFiles.map((f) => [f.fileName, f.folderName])).toEqual([["ein-letter.pdf", "IRS"]]);
+    expect(detail!.waitingOnFile).toBe(false);
+    project = await inClient(() => getProject(moActor.scope, a.project.id));
+    expect(project!.tasks[0].waitingOnFile).toBe(false);
+    await inClient(() => updateTask(valActor, ein.id, { status: "DONE" }));
+  });
+
+  it("lets only a manager lift the requirement", async () => {
+    const c = tenantDb(CLIENT.id);
+    const t = await inHome(() => createChecklistTemplate({ userId: ada, role: "ADMIN" }, { name: "Needs one", items: [{ title: "Sign the lease", needsFile: true }] }));
+    const a = await inHome(() => addChecklistToWorkspace(asMo(), { orgId: CLIENT.id, templateId: t.id }));
+    const task = await c.workTask.findFirstOrThrow({ where: { projectId: a.project.id } });
+    await expect(inClient(() => updateTask(valActor, task.id, { needsFile: false }))).rejects.toThrow(/Only managers/);
+    await expect(inClient(() => updateTask(moActor, task.id, { status: "DONE" }))).rejects.toThrow(/needs a file/);
+    await inClient(() => updateTask(moActor, task.id, { needsFile: false }));
+    await inClient(() => updateTask(valActor, task.id, { status: "DONE" }));
   });
 });

@@ -17,6 +17,7 @@ import {
 } from "@/lib/work";
 import { listAssignableUsers } from "@/lib/work-data";
 import { notifyChecklistCompletion } from "@/lib/service-checklists";
+import { liveTaskFolders, taskHasFile } from "@/lib/file-folders";
 import type { $Enums } from "@/generated/prisma/client";
 
 // Changes to projects and tasks (docs/workspace-tasks-plan.md, Phase 2). No
@@ -181,6 +182,8 @@ const taskSchema = z.object({
   // Who it's about, in a care agency's workspace (docs/client-care-plan.md, Phase 3).
   careRecipientId: z.string().optional().nullable(),
   caregiverId: z.string().optional().nullable(),
+  // Only on a change: a manager lifting (or setting) "needs a file to finish".
+  needsFile: z.boolean().optional(),
 });
 
 export type TaskInput = z.input<typeof taskSchema>;
@@ -258,6 +261,15 @@ export async function updateTask(actor: WorkActor, taskId: string, patch: TaskPa
   const before = await findVisibleTask(actor, taskId);
   const statusChanged = data.status !== undefined && data.status !== before.status;
   if (statusChanged && isPendingRequest(before)) throw new UserFacingError("Accept or decline the client's request first");
+  if (data.needsFile !== undefined && data.needsFile !== before.needsFile && !actor.scope.canManageProjects) {
+    throw new UserFacingError("Only managers can change whether a task needs a file");
+  }
+  if (statusChanged && data.status === "DONE" && (data.needsFile ?? before.needsFile)) {
+    const live = await liveTaskFolders(before.folderIds);
+    if (!(await taskHasFile(taskId, live.map((f) => f.id)))) {
+      throw new UserFacingError(`"${before.title}" needs a file before it's done: add one to the task${live.length ? " or its folder" : ""} first`);
+    }
+  }
   await assertCareTags(data);
   const task = await db.workTask.update({
     where: { id: taskId },
@@ -273,6 +285,7 @@ export async function updateTask(actor: WorkActor, taskId: string, patch: TaskPa
       ...(data.repeat !== undefined && { repeat: data.repeat }),
       ...(data.careRecipientId !== undefined && { careRecipientId: data.careRecipientId || null }),
       ...(data.caregiverId !== undefined && { caregiverId: data.caregiverId || null }),
+      ...(data.needsFile !== undefined && { needsFile: data.needsFile }),
       ...(statusChanged && {
         status: data.status,
         ...(data.status === "DONE" ? { completedAt: new Date(), completedById: actor.userId } : { completedAt: null, completedById: null }),
@@ -295,7 +308,7 @@ export async function updateTask(actor: WorkActor, taskId: string, patch: TaskPa
   if (data.dueDate !== undefined && day(before.dueDate) !== day(task.dueDate)) {
     await logActivity(task, actor.userId, "DUE_CHANGED", { from: day(before.dueDate), to: day(task.dueDate) });
   }
-  for (const field of ["title", "status", "priority", "dueDate", "clientVisible", "repeat", "careRecipientId", "caregiverId"] as const) {
+  for (const field of ["title", "status", "priority", "dueDate", "clientVisible", "repeat", "careRecipientId", "caregiverId", "needsFile"] as const) {
     if (data[field] !== undefined && String(before[field]) !== String(task[field])) {
       await recordAudit({ entityType: "WorkTask", entityId: taskId, action: "update", actorId: actor.userId, field, oldValue: before[field], newValue: task[field] });
     }

@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Paperclip } from "lucide-react";
+import { FileWarning, Paperclip } from "lucide-react";
 import { updateTaskAction } from "@/lib/actions/work";
 import { checklistProgress, groupBySection, type ChecklistRow } from "@/lib/checklist-outline";
 import { WORK_TASK_STATUSES, WORK_TASK_STATUS_LABELS, isOverdue, type WorkTaskStatus } from "@/lib/work";
@@ -226,7 +226,19 @@ function ChecklistTableRow({
         )}
       </td>
       <td className="px-3 py-2.5 text-right">
-        {onOpen ? (
+        {row.waitingOnFile ? (
+          // Can't be ticked off until a file arrives (on it or in its folder).
+          <button
+            type="button"
+            onClick={onOpen ? () => onOpen(row.id) : undefined}
+            disabled={!onOpen}
+            className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-amber-800 hover:bg-amber-200 dark:bg-amber-950/50 dark:text-amber-300"
+            aria-label={`"${row.title}" needs a file before it's done`}
+            title="Needs a file before it can be marked done"
+          >
+            <FileWarning className="size-3.5" aria-hidden /> Needs a file
+          </button>
+        ) : onOpen ? (
           <button
             type="button"
             onClick={() => onOpen(row.id)}

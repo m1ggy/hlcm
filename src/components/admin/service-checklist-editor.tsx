@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, ClipboardPaste, FileText, Folder, FolderPlus, Plus, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarClock, ChevronDown, ClipboardPaste, FileCheck2, FileText, Folder, FolderPlus, MoreHorizontal, Plus, Trash2, X } from "lucide-react";
 import { MAX_CHECKLIST_ITEMS, groupBySection, type OutlineItem } from "@/lib/checklist-outline";
 import { createChecklistTemplateAction, deleteChecklistTemplateAction, updateChecklistTemplateAction } from "@/lib/actions/service-checklists";
 import { unexpectedErrorMessage } from "@/lib/action-result";
@@ -12,22 +12,24 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 
 // A service checklist as a form: sections, each with its tasks in order.
 // Every task has a name, optional details and an optional "due N days after
 // the start date". No special typing to learn (docs/service-checklists-plan.md).
 
-type Task = { key: number; title: string; details: string; due: string; showDetails: boolean; folders: string[] };
+type Task = { key: number; title: string; details: string; due: string; folders: string[]; needsFile: boolean };
 type Section = { key: number; name: string; tasks: Task[]; pasting: string | null };
 type FolderDraft = { key: number; name: string; description: string };
 const MAX_FOLDERS = 50;
 
 let nextKey = 1;
-const newTask = (title = ""): Task => ({ key: nextKey++, title, details: "", due: "", showDetails: false, folders: [] });
+const newTask = (title = ""): Task => ({ key: nextKey++, title, details: "", due: "", folders: [], needsFile: false });
 const newSection = (name = ""): Section => ({ key: nextKey++, name, tasks: [newTask()], pasting: null });
 const newFolder = (name = "", description = ""): FolderDraft => ({ key: nextKey++, name, description });
 
-type EditorItem = OutlineItem & { folders?: string[] };
+type EditorItem = OutlineItem & { folders?: string[]; needsFile?: boolean };
 
 function toSections(items: EditorItem[]): Section[] {
   if (items.length === 0) return [newSection()];
@@ -40,8 +42,8 @@ function toSections(items: EditorItem[]): Section[] {
       title: i.title,
       details: i.description ?? "",
       due: i.dueOffsetDays != null ? String(i.dueOffsetDays) : "",
-      showDetails: Boolean(i.description),
       folders: i.folders ?? [],
+      needsFile: i.needsFile ?? false,
     })),
   }));
 }
@@ -77,6 +79,8 @@ export function ServiceChecklistEditor({
   const [folders, setFolders] = useState<FolderDraft[]>(() => (template?.folders ?? []).map((f) => newFolder(f.name, f.description ?? "")));
   const [pastingFolders, setPastingFolders] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  // The one task whose settings (due, folders, needs a file, details) are open.
+  const [openKey, setOpenKey] = useState<number | null>(null);
 
   const taskCount = sections.reduce((n, s) => n + s.tasks.filter((t) => t.title.trim()).length, 0);
 
@@ -187,7 +191,7 @@ export function ServiceChecklistEditor({
 
   /** The tasks to save, or an error naming the first problem. */
   function collect():
-    | { items: { section: string | null; title: string; description: string | null; dueOffsetDays: number | null; folders: string[] }[] }
+    | { items: { section: string | null; title: string; description: string | null; dueOffsetDays: number | null; folders: string[]; needsFile: boolean }[] }
     | { error: string } {
     const items = [];
     for (const s of sections) {
@@ -204,7 +208,7 @@ export function ServiceChecklistEditor({
         }
         // Only folders still in the list (one removed above drops off its tasks).
         const taskFolders = t.folders.filter((f) => folderNames.includes(f));
-        items.push({ section: s.name.trim() || null, title: t.title.trim(), description: t.details.trim() || null, dueOffsetDays: due, folders: taskFolders });
+        items.push({ section: s.name.trim() || null, title: t.title.trim(), description: t.details.trim() || null, dueOffsetDays: due, folders: taskFolders, needsFile: t.needsFile });
       }
     }
     if (items.length === 0) return { error: "Add at least one task" };
@@ -264,7 +268,7 @@ export function ServiceChecklistEditor({
       <div className="space-y-1">
         <h2 className="text-base font-semibold">Tasks</h2>
         <p className="text-sm text-muted-foreground">
-          Group tasks into sections, in the order they&apos;re done. “Due after” sets a due date that many days after the checklist&apos;s start date; leave it empty for no due date.
+          Group tasks into sections, in the order they&apos;re done. Open a task&apos;s settings for its due date, folders, details and whether it needs a file.
         </p>
       </div>
 
@@ -298,9 +302,12 @@ export function ServiceChecklistEditor({
               {s.tasks.map((t, ti) => {
                 if (t.title.trim()) number++;
                 const label = t.title.trim() ? `“${t.title.trim()}”` : `task ${ti + 1}`;
+                const open = openKey === t.key;
+                const chosen = t.folders.filter((f) => folderNames.includes(f));
+                const left = folderNames.filter((n) => !chosen.includes(n));
                 return (
-                  <li key={t.key} className="space-y-2 px-3 py-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <li key={t.key} className={cn("px-3 py-1.5", open && "bg-muted/40")}>
+                    <div className="flex items-center gap-2">
                       <span className="w-6 shrink-0 text-right text-sm text-muted-foreground tabular-nums">{t.title.trim() ? number : ""}</span>
                       <Input
                         id={`task-${t.key}`}
@@ -315,60 +322,85 @@ export function ServiceChecklistEditor({
                         }}
                         placeholder="What needs doing, e.g. Prepare the Consulting Agreement"
                         maxLength={500}
-                        className="h-9 min-w-56 flex-1"
+                        className="h-9 min-w-0 flex-1 border-transparent bg-transparent shadow-none hover:border-input focus-visible:border-ring focus-visible:bg-background"
                       />
-                      <label className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                        Due after
-                        <Input
-                          type="number"
-                          inputMode="numeric"
-                          min={0}
-                          max={999}
-                          aria-label={`Due days for ${label}`}
-                          value={t.due}
-                          onChange={(e) => updateTask(si, ti, { due: e.target.value })}
-                          className="h-9 w-16 tabular-nums"
-                        />
-                        days
-                      </label>
-                      <div className="flex items-center gap-0.5">
-                        <Button
-                          variant={t.showDetails ? "secondary" : "ghost"}
-                          size="icon-sm"
-                          aria-label={t.showDetails ? `Hide details for ${label}` : `Add details to ${label}`}
-                          aria-pressed={t.showDetails}
-                          title="Details"
-                          onClick={() => updateTask(si, ti, { showDetails: !t.showDetails })}
-                        >
-                          <FileText />
-                        </Button>
-                        <Button variant="ghost" size="icon-sm" aria-label={`Move ${label} up`} disabled={si === 0 && ti === 0} onClick={() => moveTask(si, ti, -1)}>
-                          <ArrowUp />
-                        </Button>
-                        <Button variant="ghost" size="icon-sm" aria-label={`Move ${label} down`} disabled={si === sections.length - 1 && ti === s.tasks.length - 1} onClick={() => moveTask(si, ti, 1)}>
-                          <ArrowDown />
-                        </Button>
-                        <Button variant="ghost" size="icon-sm" aria-label={`Remove ${label}`} onClick={() => removeTask(si, ti)}>
-                          <Trash2 />
-                        </Button>
-                      </div>
+                      {/* What's set, at a glance; a click opens the settings. */}
+                      <button
+                        type="button"
+                        onClick={() => setOpenKey(open ? null : t.key)}
+                        aria-expanded={open}
+                        aria-label={`${open ? "Close" : "Open"} settings for ${label}`}
+                        className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        {t.due.trim() && (
+                          <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 tabular-nums" title={`Due ${t.due} days after the start date`}>
+                            <CalendarClock className="size-3" aria-hidden /> {t.due}d
+                          </span>
+                        )}
+                        {chosen.length > 0 && (
+                          <span className="inline-flex max-w-40 items-center gap-1 rounded bg-teal-50 px-1.5 py-0.5 text-teal-900 dark:bg-teal-950/40 dark:text-teal-200" title={chosen.join(", ")}>
+                            <Folder className="size-3 shrink-0" aria-hidden />
+                            <span className="truncate">{chosen[0]}</span>
+                            {chosen.length > 1 && <span className="shrink-0">+{chosen.length - 1}</span>}
+                          </span>
+                        )}
+                        {t.needsFile && (
+                          <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300" title="Needs a file before it can be marked done">
+                            <FileCheck2 className="size-3" aria-hidden /> File
+                          </span>
+                        )}
+                        {t.details.trim() && <FileText className="size-3.5" aria-label="Has details" />}
+                        <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden />
+                      </button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${label}`} title="Move or remove" />}>
+                          <MoreHorizontal />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="min-w-44">
+                          <DropdownMenuItem disabled={si === 0 && ti === 0} onClick={() => moveTask(si, ti, -1)}>
+                            <ArrowUp /> Move up
+                          </DropdownMenuItem>
+                          <DropdownMenuItem disabled={si === sections.length - 1 && ti === s.tasks.length - 1} onClick={() => moveTask(si, ti, 1)}>
+                            <ArrowDown /> Move down
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => addTask(si, ti + 1)}>
+                            <Plus /> Add task below
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem variant="destructive" onClick={() => removeTask(si, ti)}>
+                            <Trash2 /> Remove task
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
-                    {folderNames.length > 0 && (
-                      <div className="ml-8 flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
-                        <Folder className="size-4 shrink-0" aria-hidden />
-                        <span className="mr-0.5 shrink-0">Files go to</span>
-                        {(() => {
-                          const chosen = t.folders.filter((f) => folderNames.includes(f));
-                          const left = folderNames.filter((n) => !chosen.includes(n));
-                          return (
-                            <>
-                              {chosen.length === 0 && <span className="italic">no folder (task only)</span>}
+
+                    {open && (
+                      <div className="mt-2 mb-1 ml-8 space-y-3 rounded-lg border bg-background p-3 text-sm">
+                        <label className="flex flex-wrap items-center gap-2">
+                          <span className="w-24 shrink-0 text-muted-foreground">Due</span>
+                          <Input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            max={999}
+                            aria-label={`Due days for ${label}`}
+                            value={t.due}
+                            onChange={(e) => updateTask(si, ti, { due: e.target.value })}
+                            placeholder="–"
+                            className="h-8 w-16 tabular-nums"
+                          />
+                          <span className="text-muted-foreground">days after the start date (empty: no due date)</span>
+                        </label>
+
+                        <div className="flex flex-wrap items-start gap-2">
+                          <span className="w-24 shrink-0 pt-1 text-muted-foreground">Files go to</span>
+                          {folderNames.length === 0 ? (
+                            <span className="pt-1 text-muted-foreground">The task only. Add folders below to file its uploads in the client&apos;s Files.</span>
+                          ) : (
+                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                              {chosen.length === 0 && <span className="text-muted-foreground">The task only</span>}
                               {chosen.map((f, i) => (
-                                <span
-                                  key={f}
-                                  className="inline-flex h-7 max-w-full items-center gap-1 rounded-md border bg-teal-50 pr-0.5 pl-2 text-foreground dark:bg-teal-950/40"
-                                  title={i === 0 && chosen.length > 1 ? "Picked to start with when someone adds a file" : undefined}
-                                >
+                                <span key={f} className="inline-flex h-7 max-w-full items-center gap-1 rounded-md border bg-teal-50 pr-0.5 pl-2 dark:bg-teal-950/40">
                                   <span className="truncate">{f}</span>
                                   {i === 0 && chosen.length > 1 && <span className="shrink-0 text-xs text-muted-foreground">(default)</span>}
                                   <button
@@ -386,7 +418,7 @@ export function ServiceChecklistEditor({
                                   aria-label={`Add a folder to ${label}`}
                                   value=""
                                   onChange={(e) => e.target.value && updateTask(si, ti, { folders: [...chosen, e.target.value] })}
-                                  className="h-7 max-w-64 truncate rounded-md border border-dashed border-input bg-background px-2 text-sm text-muted-foreground"
+                                  className="h-7 max-w-64 truncate rounded-md border border-dashed border-input bg-background px-2 text-muted-foreground"
                                 >
                                   <option value="">{chosen.length ? "+ Another folder…" : "+ Add a folder…"}</option>
                                   {left.map((n) => (
@@ -396,20 +428,37 @@ export function ServiceChecklistEditor({
                                   ))}
                                 </select>
                               )}
-                            </>
-                          );
-                        })()}
+                            </div>
+                          )}
+                        </div>
+
+                        <label className="flex items-start gap-2">
+                          <span className="w-24 shrink-0 text-muted-foreground">Finishing</span>
+                          <Checkbox className="mt-0.5" checked={t.needsFile} onCheckedChange={(v) => updateTask(si, ti, { needsFile: Boolean(v) })} />
+                          <span>
+                            Needs a file before it can be marked done
+                            <span className="block text-xs text-muted-foreground">Added to the task{folderNames.length ? " or put in its folder" : ""}.</span>
+                          </span>
+                        </label>
+
+                        <div className="flex flex-wrap items-start gap-2">
+                          <span className="w-24 shrink-0 pt-1 text-muted-foreground">Details</span>
+                          <Textarea
+                            aria-label={`Details for ${label}`}
+                            value={t.details}
+                            onChange={(e) => updateTask(si, ti, { details: e.target.value })}
+                            placeholder="What “done” looks like, forms to use, links. The client can see this."
+                            maxLength={4000}
+                            className="min-h-16 min-w-0 flex-1 text-sm"
+                          />
+                        </div>
+
+                        <div className="flex justify-end">
+                          <Button size="sm" variant="outline" onClick={() => setOpenKey(null)}>
+                            Done
+                          </Button>
+                        </div>
                       </div>
-                    )}
-                    {t.showDetails && (
-                      <Textarea
-                        aria-label={`Details for ${label}`}
-                        value={t.details}
-                        onChange={(e) => updateTask(si, ti, { details: e.target.value })}
-                        placeholder="What “done” looks like, forms to use, links. The client can see this."
-                        maxLength={4000}
-                        className="ml-8 w-[calc(100%-2rem)] text-sm"
-                      />
                     )}
                   </li>
                 );

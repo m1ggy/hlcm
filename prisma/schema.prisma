@@ -3194,6 +3194,9 @@ model WorkTask {
   // first = the default; the uploader picks one. Plain ids: a folder that's
   // gone or trashed is skipped when read. Empty = task only.
   folderIds       String[]         @default([])
+  // Can't be marked done until a file is on it or in one of its folders
+  // (set from the checklist item's "Needs a file to finish").
+  needsFile       Boolean          @default(false)
   status          WorkTaskStatus   @default(TODO)
   priority        WorkTaskPriority @default(NORMAL)
   startDate       DateTime?        @db.Date
@@ -3624,6 +3627,8 @@ model WorkChecklistItemTemplate {
   dueOffsetDays  Int?
   // Names of the template's folders the task's uploads can land in (first = default).
   folders        String[]              @default([])
+  // The task can't be marked done until a file is added (to it or its folders).
+  needsFile      Boolean               @default(false)
 
   @@index([organizationId])
   @@index([templateId])

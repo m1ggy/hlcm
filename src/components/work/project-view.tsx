@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { CornerDownLeft, Lock, MessageSquare, Paperclip, Plus } from "lucide-react";
+import { CornerDownLeft, FileWarning, Lock, MessageSquare, Paperclip, Plus } from "lucide-react";
 import {
   DndContext,
   PointerSensor,
@@ -164,6 +164,7 @@ export function ProjectView({
                 completedBy: t.completedBy,
                 assignees: t.assignees,
                 fileCount: t.fileCount,
+                waitingOnFile: t.waitingOnFile,
                 clientVisible: t.clientVisible,
               }))}
               today={today}
@@ -235,6 +236,11 @@ function TaskMeta({ task, today }: { task: ProjectTask; today: string }) {
       {task.commentCount > 0 && (
         <span className="inline-flex items-center gap-0.5 tabular-nums">
           <MessageSquare className="size-3" aria-label="Comments" /> {task.commentCount}
+        </span>
+      )}
+      {task.waitingOnFile && (
+        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+          <FileWarning className="size-3" aria-hidden /> Needs a file
         </span>
       )}
       {task.fileCount > 0 && (

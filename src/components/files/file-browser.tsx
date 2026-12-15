@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
   CheckSquare,
   ChevronRight,
+  FileWarning,
   Folder,
   FolderInput,
   FolderPlus,
@@ -561,7 +562,13 @@ export function FileBrowser({
 
       {visibleFolders.length === 0 && visibleFiles.length === 0 ? (
         <p className="rounded-lg border border-dashed py-8 text-center text-sm text-muted-foreground">
-          {q ? "Nothing matches that search" : currentId ? "This folder is empty" : emptyText}
+          {q
+            ? "Nothing matches that search"
+            : currentId
+              ? byId.get(currentId)?.tasks?.length
+                ? `Nothing here yet. Files for “${byId.get(currentId)!.tasks!.map((t) => t.title).join("”, “")}” go here.`
+                : "This folder is empty"
+              : emptyText}
           {canEdit && !q && <span className="block text-xs">Drop files or folders here to upload</span>}
         </p>
       ) : (
@@ -570,10 +577,19 @@ export function FileBrowser({
         <div className="grid grid-cols-1 gap-2 @lg:grid-cols-2 @3xl:grid-cols-3">
           {visibleFolders.map((folder) => {
             const c = counts.get(folder.id);
-            const summary =
-              [c?.folders ? `${c.folders} folder${c.folders === 1 ? "" : "s"}` : null, `${c?.files ?? 0} file${c?.files === 1 ? "" : "s"}`]
-                .filter(Boolean)
-                .join(" · ");
+            // A service checklist's folder that tasks file into, with nothing in it yet.
+            const waiting = Boolean(folder.tasks?.length) && !c?.files && !c?.folders;
+            // A checklist's own folder: how many of its task folders have something.
+            const linkedKids = folders.filter((k) => k.parentId === folder.id && k.tasks?.length);
+            const filledKids = linkedKids.filter((k) => counts.get(k.id)?.files).length;
+            const summary = waiting
+              ? null
+              : [
+                  c?.folders ? `${c.folders} folder${c.folders === 1 ? "" : "s"}` : null,
+                  c?.files || !linkedKids.length ? `${c?.files ?? 0} file${c?.files === 1 ? "" : "s"}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
             return (
               <Card
                 key={folder.id}
@@ -596,12 +612,30 @@ export function FileBrowser({
                   <p className="truncate text-sm font-medium" title={folder.name}>
                     {folder.name}
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">{q ? `in ${pathOf(folder.parentId)}` : summary}</p>
+                  {q ? (
+                    <p className="truncate text-xs text-muted-foreground">in {pathOf(folder.parentId)}</p>
+                  ) : waiting ? (
+                    <p className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                      <FileWarning className="size-3" aria-hidden /> Nothing here yet
+                    </p>
+                  ) : (
+                    <p className="truncate text-xs text-muted-foreground">{summary}</p>
+                  )}
+                  {!q && linkedKids.length > 0 && (
+                    <p className={cn("truncate text-xs font-medium", filledKids === linkedKids.length ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400")}>
+                      {filledKids} of {linkedKids.length} checklist folders have files
+                    </p>
+                  )}
                   {folder.description && (
                     <p className="line-clamp-2 text-xs text-muted-foreground/80" title={folder.description}>
                       {folder.description}
                     </p>
                   )}
+                  {folder.tasks?.length ? (
+                    <p className="truncate text-xs text-muted-foreground" title={folder.tasks.map((t) => t.title).join(", ")}>
+                      For: {folder.tasks.map((t) => `${t.done ? "✓ " : ""}${t.title}`).join(", ")}
+                    </p>
+                  ) : null}
                 </button>
                 {canEdit && (
                   <DropdownMenu>

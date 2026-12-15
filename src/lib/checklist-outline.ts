@@ -28,6 +28,8 @@ export type ChecklistRow = {
   completedBy: string | null;
   assignees: { id: string; name: string }[];
   fileCount: number;
+  /** Needs a file to finish, and none is on it or in its folders yet. */
+  waitingOnFile?: boolean;
   clientVisible: boolean;
 };
 

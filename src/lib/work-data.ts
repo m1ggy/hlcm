@@ -1,4 +1,4 @@
-import { liveTaskFolders } from "@/lib/file-folders";
+import { folderFilesForTask, liveTaskFolders } from "@/lib/file-folders";
 import { db, currentOrganization, currentWorkspaceTimezone } from "@/lib/db";
 import {
   activityWhere,
@@ -97,11 +97,25 @@ export async function getProject(scope: WorkScope, projectId: string) {
       isClientRequest: true,
       approvedAt: true,
       sortOrder: true,
+      needsFile: true,
+      folderIds: true,
       assignees: { select: { user: userName } },
       subtasks: { where: taskWhere(scope), select: { status: true } },
       _count: { select: { comments: { where: commentWhere(scope) }, files: { where: { deletedAt: null } } } },
     },
   });
+  // Tasks that need a file: which of their folders already hold one.
+  const folderIdsToCheck = [...new Set(tasks.filter((t) => t.needsFile && t._count.files === 0).flatMap((t) => t.folderIds))];
+  const filledFolders = new Set(
+    folderIdsToCheck.length
+      ? (
+          await db.fileAsset.groupBy({
+            by: ["folderId"],
+            where: { folderId: { in: folderIdsToCheck }, library: true, deletedAt: null, folder: { deletedAt: null } },
+          })
+        ).map((r) => r.folderId)
+      : []
+  );
   return {
     project,
     tasks: tasks.map((t) => ({
@@ -125,6 +139,8 @@ export async function getProject(scope: WorkScope, projectId: string) {
       subtasksDone: t.subtasks.filter((s) => s.status === "DONE").length,
       commentCount: t._count.comments,
       fileCount: t._count.files,
+      // "Needs a file to finish" and nothing on it or in its folders yet.
+      waitingOnFile: t.needsFile && t.status !== "DONE" && t.status !== "CANCELLED" && t._count.files === 0 && !t.folderIds.some((id) => filledFolders.has(id)),
     })),
   };
 }
@@ -188,7 +204,11 @@ export async function getTaskDetail(scope: WorkScope, taskId: string) {
   }
   // Where its uploads can also land (a checklist task's folders in Files).
   const folders = await liveTaskFolders(task.folderIds);
-  return { ...task, trackedHours, careOptions, folders };
+  // Files put straight into those folders on the Files page count too.
+  const folderFiles = (await folderFilesForTask(task.id, folders.map((f) => f.id))).map((f) => ({ ...f, folderName: folders.find((x) => x.id === f.folderId)?.name ?? null }));
+  const waitingOnFile = task.needsFile && task.status !== "DONE" && task.status !== "CANCELLED" && task.files.length === 0 && folderFiles.length === 0;
+  // Listed for the team only: clients and caregivers can't open the Files library.
+  return { ...task, trackedHours, careOptions, folders, folderFiles: scope.side === "team" ? folderFiles : [], waitingOnFile };
 }
 
 export async function listMyWorkTasks(scope: WorkScope, userId: string) {

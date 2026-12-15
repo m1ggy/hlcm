@@ -79,10 +79,12 @@ const itemSchema = z.object({
     .max(MAX_TASK_FOLDERS, `A task can go to up to ${MAX_TASK_FOLDERS} folders`)
     .optional()
     .transform((list) => (list ?? []).map((n) => n.trim()).filter(Boolean)),
+  /** The task can't be marked done until a file is added to it or its folders. */
+  needsFile: z.boolean().optional().transform((b) => b ?? false),
 });
 const itemsSchema = z.array(itemSchema).max(MAX_CHECKLIST_ITEMS, `A checklist can have up to ${MAX_CHECKLIST_ITEMS} items`);
 
-type ItemRow = OutlineItem & { folders?: string[] };
+type ItemRow = OutlineItem & { folders?: string[]; needsFile?: boolean };
 
 /** Keeps each item's folders that are among the template's (by name, ignoring case), once each, in order. */
 function linkItemFolders<T extends ItemRow>(items: T[], folders: ChecklistFolder[]): T[] {
@@ -150,7 +152,7 @@ export async function listChecklistTemplates(opts: { includeInactive?: boolean }
   const rows = await db.workChecklistTemplate.findMany({
     where: opts.includeInactive ? {} : { active: true },
     orderBy: [{ active: "desc" }, { name: "asc" }],
-    select: { id: true, name: true, description: true, active: true, updatedAt: true, folders: true, items: { orderBy: { sortOrder: "asc" }, select: { id: true, section: true, title: true, dueOffsetDays: true, folders: true } } },
+    select: { id: true, name: true, description: true, active: true, updatedAt: true, folders: true, items: { orderBy: { sortOrder: "asc" }, select: { id: true, section: true, title: true, dueOffsetDays: true, folders: true, needsFile: true } } },
   });
   return rows.map((r) => ({ ...r, folders: templateFolders(r.folders) }));
 }
@@ -370,6 +372,9 @@ export async function addChecklistToWorkspace(actor: AssignmentActor, input: Add
       let folderResult: Awaited<ReturnType<typeof makeChecklistFolders>> | null = null;
       if (folders.length) {
         folderResult = await makeChecklistFolders(tx, projectName, folders, creatorId);
+        // Only one it made is its own (removed with it while empty): a folder
+        // of that name someone made by hand stays theirs. A second copy of a
+        // checklist gets a folder of its own, "Name (2)".
         if (folderResult.createdRoot) await tx.workProject.update({ where: { id: project.id }, data: { checklistFolderId: folderResult.rootId } });
       }
       const taskIds: string[] = [];
@@ -381,6 +386,7 @@ export async function addChecklistToWorkspace(actor: AssignmentActor, input: Add
             description: item.description,
             section: item.section,
             folderIds: item.folders.map((n) => folderResult?.ids[n.toLowerCase()]).filter((id): id is string => Boolean(id)),
+            needsFile: item.needsFile,
             dueDate: due(item.dueOffsetDays),
             clientVisible: true,
             sortOrder: i + 1,
@@ -400,7 +406,7 @@ export async function addChecklistToWorkspace(actor: AssignmentActor, input: Add
         action: "create_folder",
         actorId: creatorId,
         field: "folder",
-        newValue: `${projectName}: ${created.folderResult.created} folder${created.folderResult.created === 1 ? "" : "s"} from the checklist`,
+        newValue: `${created.folderResult.rootName}: ${created.folderResult.created} folder${created.folderResult.created === 1 ? "" : "s"} from the checklist`,
       });
     }
     await recordAudit({

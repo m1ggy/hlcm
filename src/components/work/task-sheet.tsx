@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { BellRing, BookmarkPlus, Check, Download, FolderOpen, Lock, MessageSquarePlus, Paperclip, Pencil, Play, Repeat, Trash2, Users } from "lucide-react";
+import { BellRing, BookmarkPlus, Check, Download, FileCheck2, FileWarning, FolderOpen, Lock, MessageSquarePlus, Paperclip, Pencil, Play, Repeat, Trash2, Users } from "lucide-react";
 import {
   addCommentAction,
   approveRequestAction,
@@ -696,6 +696,31 @@ function TaskBody({
             ))}
           </p>
         )}
+        {task.needsFile && status !== "CANCELLED" && (
+          <div
+            className={cn(
+              "flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-2.5 py-1.5 text-xs",
+              task.waitingOnFile ? "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200" : "bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+            )}
+          >
+            {task.waitingOnFile ? <FileWarning className="size-3.5 shrink-0" aria-hidden /> : <FileCheck2 className="size-3.5 shrink-0" aria-hidden />}
+            <span className="min-w-0 flex-1">
+              {task.waitingOnFile
+                ? `Needs a file before it can be marked done. Add one here${task.folders.length ? " or put one in its folder in Files" : ""}.`
+                : "Needs a file to finish: it has one."}
+            </span>
+            {scope.canManageProjects && !workspace && task.waitingOnFile && (
+              <button type="button" className="shrink-0 underline underline-offset-2 hover:no-underline" disabled={isPending} onClick={() => run(() => updateTaskAction(task.id, { needsFile: false }, o), "It can be finished without a file now")}>
+                Don&apos;t require one
+              </button>
+            )}
+          </div>
+        )}
+        {!task.needsFile && task.folders.length > 0 && scope.canManageProjects && !workspace && status !== "DONE" && status !== "CANCELLED" && (
+          <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" disabled={isPending} onClick={() => run(() => updateTaskAction(task.id, { needsFile: true }, o), "It now needs a file to finish")}>
+            Require a file before it&apos;s done
+          </button>
+        )}
         <UploadProgress status={uploadStatus} onCancel={cancelUpload} />
         <UploadDialog
           files={staged}
@@ -708,7 +733,7 @@ function TaskBody({
           }}
         />
         {task.files.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{workspace ? "No files yet." : "Drop files here or use Attach."}</p>
+          task.folderFiles.length === 0 && <p className="text-sm text-muted-foreground">{workspace ? "No files yet." : "Drop files here or use Attach."}</p>
         ) : (
           <ul className="divide-y rounded-lg border">
             {task.files.map((f) => (
@@ -739,6 +764,31 @@ function TaskBody({
               </WorkFileRow>
             ))}
           </ul>
+        )}
+        {task.folderFiles.length > 0 && (
+          // Put straight into one of its folders on the Files page: they count for this task too.
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">Already in its folder{task.folders.length === 1 ? "" : "s"} (added in Files)</p>
+            <ul className="divide-y rounded-lg border border-dashed">
+              {task.folderFiles.map((f) => (
+                <li key={f.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+                  {workspace ? (
+                    <span className="flex min-w-0 flex-1 items-center gap-2">
+                      <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{f.fileName}</span>
+                    </span>
+                  ) : (
+                    <a href={`/api/files/${f.id}`} className="flex min-w-0 flex-1 items-center gap-2 hover:underline">
+                      <Download className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{f.fileName}</span>
+                    </a>
+                  )}
+                  {task.folders.length > 1 && f.folderName && <span className="max-w-32 shrink-0 truncate text-xs text-muted-foreground">in {f.folderName}</span>}
+                  <span className="shrink-0 text-xs text-muted-foreground">{f.uploadedBy.name}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </section>
 

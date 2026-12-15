@@ -27,6 +27,8 @@ export type FolderRow = {
   /** What belongs in it, when it came from a service checklist's folder list. */
   description: string | null;
   fileCount: number;
+  /** Checklist tasks whose uploads land here (Files page only; not cancelled). */
+  tasks?: { id: string; projectId: string; title: string; done: boolean }[];
 };
 
 const MAX_NAME = 120;
@@ -156,7 +158,24 @@ export async function listFolders(owner: FolderOwner): Promise<FolderRow[]> {
     select: { id: true, parentId: true, name: true, description: true, _count: { select: { files: { where: { deletedAt: null } } } } },
     orderBy: { name: "asc" },
   });
-  return folders.map(({ _count, ...f }) => ({ ...f, fileCount: _count.files }));
+  const rows: FolderRow[] = folders.map(({ _count, ...f }) => ({ ...f, fileCount: _count.files }));
+  if (owner.kind !== "library" || rows.length === 0) return rows;
+  // Which checklist tasks file their uploads in each folder, so an empty one
+  // can say what it's waiting on.
+  const tasks = await db.workTask.findMany({
+    where: { folderIds: { hasSome: rows.map((r) => r.id) }, status: { not: "CANCELLED" } },
+    orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+    select: { id: true, projectId: true, title: true, status: true, folderIds: true },
+  });
+  const byFolder = new Map<string, NonNullable<FolderRow["tasks"]>>();
+  for (const t of tasks) {
+    for (const id of t.folderIds) {
+      const list = byFolder.get(id) ?? [];
+      list.push({ id: t.id, projectId: t.projectId, title: t.title, done: t.status === "DONE" });
+      byFolder.set(id, list);
+    }
+  }
+  return rows.map((r) => (byFolder.has(r.id) ? { ...r, tasks: byFolder.get(r.id) } : r));
 }
 
 export async function createFolder(owner: FolderOwner, parentId: string | null, rawName: string, actorId: string) {
@@ -342,14 +361,20 @@ export async function makeChecklistFolders(
   rootName: string,
   folders: { name: string; description: string | null }[],
   actorId: string
-): Promise<{ rootId: string; createdRoot: boolean; created: number; ids: Record<string, string> }> {
+): Promise<{ rootId: string; rootName: string; createdRoot: boolean; created: number; ids: Record<string, string> }> {
   await lockOwner(tx, LIBRARY);
-  const name = cleanFolderName(rootName.slice(0, MAX_NAME));
+  const wanted = cleanFolderName(rootName.slice(0, MAX_NAME));
+  // A folder of that name is reused only while no checklist owns it (one left
+  // behind by a removed checklist, or made by hand). One another checklist
+  // still owns means this is a second copy: it gets its own, "Name (2)".
   const existing = await tx.fileFolder.findFirst({
-    where: { library: true, parentId: null, deletedAt: null, name: { equals: name, mode: "insensitive" } },
+    where: { library: true, parentId: null, deletedAt: null, name: { equals: wanted, mode: "insensitive" } },
     select: { id: true },
   });
-  const rootId = existing?.id ?? (await tx.fileFolder.create({ data: { library: true, name, createdById: actorId }, select: { id: true } })).id;
+  const owned = existing && (await tx.workProject.findFirst({ where: { checklistFolderId: existing.id }, select: { id: true } }));
+  const reuse = existing && !owned ? existing : null;
+  const name = existing && owned ? await freeName(tx, LIBRARY, null, wanted) : wanted;
+  const rootId = reuse?.id ?? (await tx.fileFolder.create({ data: { library: true, name, createdById: actorId }, select: { id: true } })).id;
   const children = await tx.fileFolder.findMany({ where: { library: true, parentId: rootId, deletedAt: null }, select: { id: true, name: true } });
   // Lower-cased name → folder id, for the ones already there and the new ones.
   const ids: Record<string, string> = Object.fromEntries(children.map((c) => [c.name.toLowerCase(), c.id]));
@@ -364,7 +389,7 @@ export async function makeChecklistFolders(
     ids[child.toLowerCase()] = row.id;
     created++;
   }
-  return { rootId, createdRoot: !existing, created, ids };
+  return { rootId, rootName: reuse ? wanted : name, createdRoot: !reuse, created, ids };
 }
 
 /**
@@ -398,6 +423,29 @@ export async function liveTaskFolders(folderIds: string[]): Promise<{ id: string
   });
   const byId = new Map(rows.map((r) => [r.id, { id: r.id, name: r.name, parentName: r.parent?.name ?? null }]));
   return folderIds.map((id) => byId.get(id)).filter((f): f is NonNullable<typeof f> => Boolean(f));
+}
+
+/**
+ * Files sitting in a task's folders that weren't added on the task itself
+ * (dropped straight into the folder on the Files page), newest first.
+ */
+export async function folderFilesForTask(taskId: string, folderIds: string[]) {
+  if (folderIds.length === 0) return [];
+  return db.fileAsset.findMany({
+    where: { folderId: { in: folderIds }, library: true, deletedAt: null, OR: [{ workTaskId: null }, { workTaskId: { not: taskId } }] },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+    select: { id: true, fileName: true, description: true, mimeType: true, sizeBytes: true, createdAt: true, folderId: true, uploadedBy: { select: { id: true, name: true } } },
+  });
+}
+
+/** Whether a task has a file: one added on it, or any in its live folders. */
+export async function taskHasFile(taskId: string, folderIds: string[]) {
+  const onTask = await db.fileAsset.count({ where: { workTaskId: taskId, deletedAt: null } });
+  if (onTask > 0) return true;
+  if (folderIds.length === 0) return false;
+  const inFolders = await db.fileAsset.count({ where: { folderId: { in: folderIds }, library: true, deletedAt: null, folder: { deletedAt: null } } });
+  return inFolders > 0;
 }
 
 /**
