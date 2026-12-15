@@ -1,6 +1,6 @@
 import { systemPrisma as prisma } from "@/lib/prisma";
 import { runAsTenant } from "@/lib/db";
-import { issueAuthToken, peekAuthToken } from "@/lib/auth-tokens";
+import { authTokenOwnerId, issueAuthToken, peekAuthToken } from "@/lib/auth-tokens";
 import { orgAppUrl } from "@/lib/tenant-host";
 import { UserFacingError } from "@/lib/user-facing-error";
 
@@ -51,17 +51,20 @@ export function switchBackPath(slug: string, next?: string | null): string {
 }
 
 /**
- * For a switch link about to be used: the home workspace's slug when it
- * signs in a linked account (someone from the managing company), else null.
+ * For a switch link about to be used: whether it still works, and the home
+ * workspace's slug when it's for a linked account (someone from the managing
+ * company) — known even for a used or expired link, so someone holding one
+ * can be sent home for a fresh one.
  */
-export async function homeSlugForSwitchToken(raw: string): Promise<string | null> {
-  const token = await peekAuthToken(raw, ["WORKSPACE_SWITCH"]);
-  if (!token) return null;
+export async function inspectSwitchToken(raw: string): Promise<{ usable: boolean; homeSlug: string | null }> {
+  const usable = Boolean(await peekAuthToken(raw, ["WORKSPACE_SWITCH"]));
+  const userId = await authTokenOwnerId(raw, ["WORKSPACE_SWITCH"]);
+  if (!userId) return { usable, homeSlug: null };
   const row = await prisma.workspaceAssignment.findUnique({
-    where: { userId: token.user.id },
+    where: { userId },
     select: { homeOrg: { select: { slug: true } } },
   });
-  return row?.homeOrg.slug ?? null;
+  return { usable, homeSlug: row?.homeOrg.slug ?? null };
 }
 
 export function switchingAvailable() {
@@ -122,7 +125,7 @@ export async function startWorkspaceSwitch(user: { id: string; organizationId: s
     targetUserId = home.id;
   } else {
     const assignment = await prisma.workspaceAssignment.findFirst({
-      where: { homeUserId, active: true, org: { slug: targetSlug, status: "ACTIVE" } },
+      where: { homeUserId, active: true, user: { active: true }, org: { slug: targetSlug, status: "ACTIVE" } },
       select: { userId: true, user: { select: { name: true, email: true } }, org: { select: { id: true, slug: true } } },
     });
     if (!assignment) throw new UserFacingError("You're not assigned to that workspace");

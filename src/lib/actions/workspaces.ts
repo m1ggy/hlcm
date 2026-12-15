@@ -2,13 +2,14 @@
 
 import { redirect, RedirectType } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { AuthError } from "next-auth";
+import { AuthError, CredentialsSignin } from "next-auth";
 import { auth, signIn } from "@/auth";
 import { getHostOrg } from "@/lib/tenant";
 import { homePathFor } from "@/lib/workspace-kind";
 import { requireSession } from "@/lib/rbac";
 import { toActionResult } from "@/lib/action-result";
-import { homeSlugForSwitchToken, safeSwitchPath, startWorkspaceSwitch } from "@/lib/workspace-switch";
+import { inspectSwitchToken, safeSwitchPath, startWorkspaceSwitch, switchBackPath } from "@/lib/workspace-switch";
+import { orgAppUrl } from "@/lib/tenant-host";
 import { forgetLinkedHome, rememberLinkedHome } from "@/lib/linked-home";
 import {
   assignToWorkspace,
@@ -42,25 +43,32 @@ export async function enterSwitchedWorkspace(formData: FormData) {
   const org = await getHostOrg();
   const next = safeSwitchPath(String(formData.get("next") ?? "")) ?? homePathFor(org?.kind);
   // Read before the token is used up below.
-  const homeSlug = await homeSlugForSwitchToken(token);
-  try {
-    await signIn("credentials", { switchToken: token, redirect: false });
-  } catch (error) {
-    if (!(error instanceof AuthError)) throw error;
-    // Usually Back from the page the switch opened: this link page submits
-    // itself again with the token it already used. Someone already signed in
-    // here just goes on in rather than being shown a dead link.
-    const session = await auth();
-    if (org && session?.user?.orgSlug === org.slug) redirect(next, RedirectType.replace);
-    redirect("/switch/enter?error=1", RedirectType.replace);
+  const { usable, homeSlug } = await inspectSwitchToken(token);
+  if (usable) {
+    try {
+      await signIn("credentials", { switchToken: token, redirect: false });
+      // A linked account has no password here: remember its home workspace so
+      // signing in again after a timeout goes through there (src/lib/linked-home.ts).
+      if (homeSlug) await rememberLinkedHome(homeSlug);
+      else await forgetLinkedHome();
+      // Replace, not the Server Action default of push: the one-time link
+      // must not stay in the history for Back to land on.
+      redirect(next, RedirectType.replace);
+    } catch (error) {
+      if (!(error instanceof AuthError)) throw error;
+      // The one refusal worth a screen of its own; anything else (the link
+      // used up by a second submit a moment earlier) is a stale link below.
+      if (error instanceof CredentialsSignin && error.code === "mobile_blocked") redirect("/switch/enter?error=mobile", RedirectType.replace);
+    }
   }
-  // A linked account has no password here: remember its home workspace so
-  // signing in again after a timeout goes through there (src/lib/linked-home.ts).
-  if (homeSlug) await rememberLinkedHome(homeSlug);
-  else await forgetLinkedHome();
-  // Replace, not the Server Action default of push: the one-time link must
-  // not stay in the history for Back to land on.
-  redirect(next, RedirectType.replace);
+  // A stale link — Back to this page, a second click, an old tab. No dead
+  // end: someone already signed in here goes on in; a linked account goes
+  // home for a fresh link (which brings them straight back, /switch/to);
+  // anyone else signs in here.
+  const session = await auth();
+  if (org && session?.user?.orgSlug === org.slug) redirect(next, RedirectType.replace);
+  if (org && homeSlug && homeSlug !== org.slug) redirect(`${orgAppUrl(homeSlug)}${switchBackPath(org.slug, next)}`, RedirectType.replace);
+  redirect("/login", RedirectType.replace);
 }
 
 export async function assignStaff(input: { orgId: string; homeUserId: string; role: AssignableRole; canAssign: boolean }) {

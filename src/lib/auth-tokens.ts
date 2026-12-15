@@ -48,6 +48,17 @@ export async function peekAuthToken(raw: string, kinds: AuthTokenKind[] = PASSWO
 }
 
 /**
+ * Whose token this is even once it's used or expired — only to send someone
+ * holding a stale link the right way (src/lib/workspace-switch.ts). Never
+ * signs anyone in.
+ */
+export async function authTokenOwnerId(raw: string, kinds: AuthTokenKind[]): Promise<string | null> {
+  if (!raw) return null;
+  const token = await db.authToken.findFirst({ where: { tokenHash: hashToken(raw), kind: { in: kinds } }, select: { userId: true } });
+  return token?.userId ?? null;
+}
+
+/**
  * Uses up a valid token and returns its user, or null if it's unknown,
  * expired, already used, or the user is deactivated. The conditional update
  * makes it single-use even if two requests race on the same link.
