@@ -393,6 +393,9 @@ const createManualInvoiceSchema = z.object({
   dueDate: z.string().optional(),
   notes: z.string().optional(),
   internalTag: z.string().optional(),
+  // "Only show this invoice on PDF" (Invoice.showOpenInvoices, inverted).
+  // Omitted = the client's latest invoice's choice.
+  onlyThisInvoice: z.boolean().optional(),
   // May be empty when the invoice starts with only paid items (below).
   lineItems: z.array(lineItemSchema),
   // Items already paid when the invoice is made (a downpayment): each adds
@@ -452,19 +455,14 @@ async function createManualInvoiceImpl(input: z.input<typeof createManualInvoice
     }
   }
 
-  // Carries the client's "show other open invoices" choice forward from
-  // their latest invoice under the same profile, so it's set once per client.
-  const previous = await db.invoice.findFirst({
-    where: { clientId: parsed.clientId, invoiceProfileId: profileId ?? null, careRecipientId: null },
-    orderBy: { createdAt: "desc" },
-    select: { showOpenInvoices: true },
-  });
+  const showOpenInvoices =
+    parsed.onlyThisInvoice !== undefined ? !parsed.onlyThisInvoice : await clientShowsOpenInvoices(parsed.clientId, profileId ?? null);
 
   const { invoice, paid } = await db
     .$transaction(async (tx) => {
       let created = await tx.invoice.create({
         data: {
-          showOpenInvoices: previous?.showOpenInvoices ?? true,
+          showOpenInvoices,
           clientId: parsed.clientId,
           applicationId: parsed.applicationId || undefined,
           clientServiceId,
@@ -1556,6 +1554,24 @@ export async function importStripeInvoice(input: z.infer<typeof importStripeInvo
 
   revalidatePath("/invoices");
   return created;
+}
+
+// The client's latest invoice's "show other open invoices" choice (under the
+// same profile), so a new invoice starts with it and it's set once per client.
+async function clientShowsOpenInvoices(clientId: string, invoiceProfileId: string | null) {
+  const previous = await db.invoice.findFirst({
+    where: { clientId, invoiceProfileId, careRecipientId: null },
+    orderBy: { createdAt: "desc" },
+    select: { showOpenInvoices: true },
+  });
+  return previous?.showOpenInvoices ?? true;
+}
+
+// For the New invoice form's "Only show this invoice on PDF" checkbox.
+export async function getOnlyThisInvoiceDefault(clientId: string, invoiceProfileId?: string) {
+  await requireRole(MANAGE_ROLES);
+  const profileId = invoiceProfileId || (await getDefaultInvoiceProfile())?.id || null;
+  return !(await clientShowsOpenInvoices(z.string().min(1).parse(clientId), profileId));
 }
 
 // Whether this invoice's PDF lists the client's other open invoices ("To be

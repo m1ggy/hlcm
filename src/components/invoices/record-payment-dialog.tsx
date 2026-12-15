@@ -1,13 +1,14 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { HandCoins } from "lucide-react";
-import { createManualInvoice } from "@/lib/actions/invoices";
+import { createManualInvoice, getOnlyThisInvoiceDefault } from "@/lib/actions/invoices";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
@@ -96,6 +97,7 @@ export function RecordPaymentDialog({
   const [notes, setNotes] = useState("");
   const [internalTag, setInternalTag] = useState("");
   const [paidItems, setPaidItems] = useState<PaidItem[]>([]);
+  const [onlyThisInvoice, setOnlyThisInvoice] = useState(false);
 
   const selectedCase = selection.startsWith(CASE_PREFIX)
     ? applications.find((a) => a.id === selection.slice(CASE_PREFIX.length))
@@ -110,6 +112,18 @@ export function RecordPaymentDialog({
       applications.map((a) => [`${CASE_PREFIX}${a.id}`, `${a.name} — ${clientNameById.get(a.clientId) ?? "Unknown client"}`])
     ),
   };
+
+  // Starts as the client's last choice; ticking it here overrides that.
+  useEffect(() => {
+    if (!clientId) return;
+    let cancelled = false;
+    getOnlyThisInvoiceDefault(clientId, profileId || undefined)
+      .then((v) => !cancelled && setOnlyThisInvoice(v))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId, profileId]);
 
   const taskTimeSubtotal = taskTimeBilling.lineItems.reduce((sum, li) => sum + li.quantity * li.unitPrice, 0);
   const manualSubtotal = lineItems.reduce((sum, li) => sum + li.quantity * li.unitPrice, 0);
@@ -128,6 +142,7 @@ export function RecordPaymentDialog({
     setNotes("");
     setInternalTag("");
     setPaidItems([]);
+    setOnlyThisInvoice(false);
   }
 
   function handleSubmit() {
@@ -160,6 +175,7 @@ export function RecordPaymentDialog({
           dueDate: dueDate || undefined,
           notes: notes || undefined,
           internalTag: internalTag || undefined,
+          onlyThisInvoice,
           lineItems: allItems,
           paidItems: paidItems.length ? paidItems.map(paidItemInput) : undefined,
         });
@@ -262,6 +278,16 @@ export function RecordPaymentDialog({
             <Label htmlFor="notes">Notes</Label>
             <Textarea id="notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional note printed on the invoice" />
           </div>
+
+          <label className="flex cursor-pointer items-start gap-2 text-sm">
+            <Checkbox className="mt-0.5" checked={onlyThisInvoice} onCheckedChange={(c) => setOnlyThisInvoice(c === true)} />
+            <span>
+              Only show this invoice on PDF
+              <span className="block text-xs text-muted-foreground">
+                Leaves the client&apos;s other unpaid invoices (the &quot;To be paid&quot; list) off the PDF.
+              </span>
+            </span>
+          </label>
 
           <div className="space-y-1">
             <Label htmlFor="internalTag">Internal Tag <span className="font-normal text-muted-foreground">(staff only — never shown to the client)</span></Label>
