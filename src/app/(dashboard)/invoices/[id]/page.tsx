@@ -13,6 +13,7 @@ import { SendReceiptDialog } from "@/components/invoices/send-receipt-dialog";
 import { PaymentRowActions } from "@/components/invoices/payment-row-actions";
 import { InvoiceAttachments } from "@/components/invoices/invoice-attachments";
 import { InvoiceTemplateSelect } from "@/components/invoices/invoice-template-select";
+import { InvoiceOpenInvoicesToggle } from "@/components/invoices/invoice-open-invoices-toggle";
 import { PdfPreviewDialog } from "@/components/invoices/pdf-preview-dialog";
 import { DEFAULT_PDF_TEMPLATE } from "@/lib/pdf-templates/options";
 import { AuditLogPanel } from "@/components/applications/audit-log-panel";
@@ -466,6 +467,17 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                     profileTemplate={invoice.invoiceProfile?.invoiceTemplate ?? DEFAULT_PDF_TEMPLATE}
                   />
                 </div>
+              )}
+              {isManualInvoice(invoice) && !invoice.careRecipient && (
+                <label className="flex cursor-pointer items-center justify-between gap-3">
+                  <span
+                    className="shrink-0 text-muted-foreground"
+                    title="Leaves the client's other unpaid invoices (the &quot;To be paid&quot; list) off the PDF, so it shows only what's on this invoice. New invoices for this client keep the last choice."
+                  >
+                    Only show this invoice on PDF
+                  </span>
+                  <InvoiceOpenInvoicesToggle invoiceId={invoice.id} value={invoice.showOpenInvoices} />
+                </label>
               )}
               <div className="flex items-center justify-between gap-3">
                 <span className="shrink-0 text-muted-foreground" title="Printed as &quot;Handled By&quot; on the invoice PDF">

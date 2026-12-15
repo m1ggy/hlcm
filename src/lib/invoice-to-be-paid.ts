@@ -2,7 +2,8 @@
 // open invoice billed to the same client under the same invoice profile
 // (another profile can be another letterhead, so its invoices stay off this
 // one). Care Recipient invoices bill someone else and are left out; their
-// own PDF already shows the recipient's account-wide balance.
+// own PDF already shows the recipient's account-wide balance. An invoice with
+// showOpenInvoices off gets no section at all.
 import { db } from "@/lib/db";
 import { toBePaidRows, type ToBePaidRow } from "@/lib/invoice-format";
 
@@ -11,7 +12,9 @@ export async function loadToBePaid(invoice: {
   clientId: string;
   invoiceProfileId: string | null;
   status: string;
+  showOpenInvoices: boolean;
 }): Promise<ToBePaidRow[]> {
+  if (!invoice.showOpenInvoices) return [];
   if (invoice.status === "VOID" || invoice.status === "DRAFT") return [];
   const open = await db.invoice.findMany({
     where: {

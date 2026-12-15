@@ -2552,6 +2552,11 @@ model Invoice {
   // Overrides the profile's invoiceTemplate for this one invoice's PDF;
   // null = use the profile's.
   pdfTemplate      PdfTemplate?
+  // Whether this invoice's PDF lists the client's other open invoices in its
+  // "To be paid" section (see loadToBePaid). Off = the PDF shows only this
+  // invoice's own lines. A new manual invoice copies it from the client's
+  // latest one, so turning it off once sticks for that client.
+  showOpenInvoices Boolean         @default(true)
 
   // Manual invoices only, same as invoiceProfile above — which Care
   // Recipient this invoice bills for, if any (still billed to `client`

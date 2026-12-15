@@ -452,10 +452,19 @@ async function createManualInvoiceImpl(input: z.input<typeof createManualInvoice
     }
   }
 
+  // Carries the client's "show other open invoices" choice forward from
+  // their latest invoice under the same profile, so it's set once per client.
+  const previous = await db.invoice.findFirst({
+    where: { clientId: parsed.clientId, invoiceProfileId: profileId ?? null, careRecipientId: null },
+    orderBy: { createdAt: "desc" },
+    select: { showOpenInvoices: true },
+  });
+
   const { invoice, paid } = await db
     .$transaction(async (tx) => {
       let created = await tx.invoice.create({
         data: {
+          showOpenInvoices: previous?.showOpenInvoices ?? true,
           clientId: parsed.clientId,
           applicationId: parsed.applicationId || undefined,
           clientServiceId,
@@ -1547,6 +1556,28 @@ export async function importStripeInvoice(input: z.infer<typeof importStripeInvo
 
   revalidatePath("/invoices");
   return created;
+}
+
+// Whether this invoice's PDF lists the client's other open invoices ("To be
+// paid") or only its own lines. Manual invoices only, like the layout below.
+export async function setInvoiceShowOpenInvoices(id: string, show: boolean) {
+  const session = await requireRole(MANAGE_ROLES);
+  const parsed = z.boolean().parse(show);
+
+  const before = await db.invoice.findUniqueOrThrow({ where: { id } });
+  if (!isManual(before)) throw new Error("This invoice isn't a manually-recorded one");
+
+  await db.invoice.update({ where: { id }, data: { showOpenInvoices: parsed } });
+  await recordAudit({
+    entityType: "Invoice",
+    entityId: id,
+    action: "set_show_open_invoices",
+    actorId: session.user.id,
+    oldValue: before.showOpenInvoices ? "shown" : "hidden",
+    newValue: parsed ? "shown" : "hidden",
+  });
+
+  revalidatePath(`/invoices/${id}`);
 }
 
 // One invoice's own PDF layout, overriding its profile's invoiceTemplate —

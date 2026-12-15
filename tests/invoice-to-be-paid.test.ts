@@ -163,6 +163,7 @@ describe("to be paid", () => {
     const rows = await runAsTenant(ORG, () => loadToBePaid(current));
     expect(rows.map((r) => r.number).sort()).toEqual(["TBP-1", "TBP-2"]);
     expect(await runAsTenant(ORG, () => loadToBePaid({ ...current, status: "VOID" }))).toEqual([]);
+    expect(await runAsTenant(ORG, () => loadToBePaid({ ...current, showOpenInvoices: false }))).toEqual([]);
   });
 
   it("prints the section on the Classic and Modern layouts", async () => {
