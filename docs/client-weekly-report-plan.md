@@ -70,10 +70,15 @@ Empty sections are dropped. A completely quiet week still produces a one-page "N
 - `quiet` is true when nothing at all happened.
 
 ### Phase 2 — PDF (`src/lib/client-weekly-report-pdf.ts`)
-- `generateClientWeeklyReportPdf(report, branding)` uses the `invoice-pdf.ts` helpers (`PageCursor` for page breaks, wrapped text, logo).
-- A section never splits its heading from its first row, and page X of Y goes in the footer (second pass).
-- The WinAnsi-safe text pass is reused (`pdfSafe`). Emoji and odd characters from EOD text must not crash it.
-- Snapshot-ish test: generate from a fixture, parse back with pdf-lib, and assert the page count and key strings.
+
+**Done 2026-12-22.** Tests: `tests/client-weekly-report-pdf.test.ts` (6) plus an end-to-end test in `tests/client-weekly-report.test.ts`. Sample: `screenshots/weekly-report/sample.pdf` (and `sample.png`, `sample-p2.png`). As built:
+- `generateClientWeeklyReportPdf(report, { orgName, logo?, preparedBy?, generatedOn })` is pure drawing with no database. Phase 3 loads the branding (default invoice profile's logo) and passes it in.
+- US Letter. Header: logo or company name, "Weekly report", the week ("Dec 14 – Dec 20, 2026"), client business name, "Prepared by".
+- Sections in order, each left out when empty: This week in brief (workspace week notes), At a glance (5 stat boxes; a 6th, Hours, only when the report has hours), Applications (stage on the right; agency, ball is with and deficiency due below; this week's moves), Work completed (**grouped by application / project, decided R4**; "General" last; completed items and team updates), Checklist progress (bar + "18 of 39 done (+6 this week)"), Correspondence (date, received/sent, with, subject), Coming up and waiting on you ("Waiting on you" and overdue in red).
+- A quiet week says "No activity recorded this week." Applications and Coming up still show.
+- **No billing section (R5)** for now.
+- Page breaks never leave a heading alone at the bottom of a page, and a table carried onto a new page repeats its column headings. Footer on every page: company, generated date, "Page X of Y".
+- Emoji and tabs in end-of-day text don't break it (shared `embedPdfFont`).
 
 ### Phase 3 — UI
 - Route `GET /api/clients/[id]/weekly-report?week=YYYY-MM-DD` returns the PDF (inline, so it opens in a tab). Uses the same 401/403/404 pattern as `/api/export/clients/[id]`, and is limited to roles that can see the client.
@@ -95,6 +100,6 @@ Rough size: Phase 1 one day, Phase 2 one day, Phase 3 half a day, Phase 4 half a
 - **R1. Which "client"? — Decided 2026-12-18:** reports are generated in the parent (managing) workspace, CTK. Each report covers one CRM client and pulls in its linked client workspaces. Client workspaces don't generate them themselves; the `/work/summary` "Download PDF" in Phase 3 is dropped unless asked for.
 - **R2. Who is it for?** Recommended: the client, so only client-visible items. If it is also meant for the boss internally, add an "Internal version" checkbox that adds internal notes, hours, and the people who did the work.
 - **R3. Intro paragraph**: AI-written and editable (recommended, consistent with W8), human-only, or none.
-- **R4. Work completed by day or by application/project?** Recommended: by application/project, since clients think in "my license application", not in days. The workspace page already gives the day-by-day view.
-- **R5. Billing section** in or out? Recommended: out by default, with a checkbox to add it.
+- **R4. Work completed by day or by application/project? — Decided 2026-12-21:** by application/project.
+- **R5. Billing section — Decided 2026-12-21:** left out for now; a checkbox to add it can come later.
 - **R6. Sending**: download only first (recommended), or straight to email and Monday auto-send.

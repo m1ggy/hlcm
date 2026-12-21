@@ -7,6 +7,8 @@ import { workScope } from "@/lib/work";
 import { createProject, createTask, updateTask, type WorkActor } from "@/lib/work-service";
 import { addDays, weekStartOf } from "@/lib/work-summary";
 import { getClientWeek } from "@/lib/client-weekly-report";
+import { generateClientWeeklyReportPdf } from "@/lib/client-weekly-report-pdf";
+import { pdfText } from "./pdf-text";
 
 // The client weekly report's data (docs/client-weekly-report-plan.md, Phase 1):
 // one managing-company client's week, from the CRM and the linked workspace,
@@ -200,5 +202,12 @@ describe("client weekly report data", () => {
     expect(r.quiet).toBe(true);
     expect(r.workspaces).toEqual([]);
     expect(r.applications).toEqual([]);
+  });
+
+  it("draws the gathered week as a PDF", async () => {
+    const bytes = await generateClientWeeklyReportPdf(await report(), { orgName: HOME.name, generatedOn: "2026-12-08" });
+    const text = pdfText(bytes);
+    for (const s of ["Sunrise Care LLC", "Home care license", "File the application", "Intake call", "CILA Step I", "State acknowledgement", "Background checks"]) expect(text).toContain(s);
+    for (const s of ["Internal pricing", "Private email", "Vendor price check", "Draft only"]) expect(text).not.toContain(s);
   });
 });
