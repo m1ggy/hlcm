@@ -30,6 +30,8 @@ const LIGHT = rgb(0.94, 0.95, 0.97);
 const RULE = rgb(0.85, 0.87, 0.9);
 const WARN = rgb(0.72, 0.18, 0.13);
 const GOOD = rgb(0.15, 0.5, 0.3);
+/** At most this many "Coming up" lines; the rest are counted. */
+export const UPCOMING_LIMIT = 15;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -239,7 +241,9 @@ export async function generateClientWeeklyReportPdf(report: ClientWeekReport, br
   // ---- Coming up -------------------------------------------------------------
   if (report.upcoming.length) {
     heading("Coming up and waiting on you", 30);
-    for (const u of report.upcoming) {
+    // The client's own moves and the soonest dates come first; a long tail of old overdue items is summed up.
+    const shown = report.upcoming.slice(0, UPCOMING_LIMIT);
+    for (const u of shown) {
       const tag = u.waitingOnClient ? "Waiting on you" : u.overdue ? `Overdue (${shortDay(u.due!)})` : u.blocked ? "Blocked" : u.due ? `Due ${weekDay(u.due)}` : "";
       const tagW = tag ? Math.min(font.widthOfTextAtSize(tag, 9), 130) : 0;
       const placeName = u.place.kind === "client" ? null : placeLabel(u.place, report.workspaces.length);
@@ -249,6 +253,12 @@ export async function generateClientWeeklyReportPdf(report: ClientWeekReport, br
       cursor.page.drawText("•", { x: MARGIN + 8, y: cursor.y, size: 10, font: bold, color: u.waitingOnClient || u.overdue ? WARN : ACCENT });
       drawFitted(cursor.page, `${u.title}${where}`, { x: MARGIN + 22, y: cursor.y, font, size: 10, minSize: 7, maxWidth: WIDTH - 22 - tagW - 12 });
       if (tag) drawFitted(cursor.page, tag, { right: RIGHT, y: cursor.y, font: u.waitingOnClient || u.overdue ? bold : font, size: 9, minSize: 6, maxWidth: 130, color: u.waitingOnClient || u.overdue ? WARN : MUTED });
+      cursor.y -= 16;
+    }
+    const more = report.upcoming.length - shown.length;
+    if (more > 0) {
+      ensure(16);
+      text(`…and ${more} more open ${more === 1 ? "item" : "items"}`, MARGIN + 22, { size: 9.5, color: MUTED });
       cursor.y -= 16;
     }
   }

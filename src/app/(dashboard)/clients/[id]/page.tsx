@@ -62,6 +62,8 @@ import {
 import { STATUS_BADGE_VARIANT, STATUS_LABELS, ApplicationStatus } from "@/lib/status";
 import { CaregiverClientProfile } from "@/components/clients/caregiver-client-profile";
 import { ClientWorkspaceCard } from "@/components/clients/client-workspace-card";
+import { WeeklyReportDialog } from "@/components/clients/weekly-report-dialog";
+import { weekPickerChoices } from "@/lib/client-weekly-report-export";
 import { checklistsForClient } from "@/lib/service-checklists";
 
 // ?tab= picks the opening tab, so other pages (and the Overview's own
@@ -209,6 +211,7 @@ export default async function ClientDetailPage({
         primaryContact={primaryContact}
         actions={
           <>
+            <WeeklyReportDialog clientId={id} weeks={await weekPickerChoices()} />
             <ServiceFormDialog
               clientId={id}
               serviceTypes={serviceTypeOptions}

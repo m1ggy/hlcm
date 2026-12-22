@@ -721,3 +721,12 @@ export async function setWorkspaceClient(actor: AssignmentActor, orgId: string, 
     recordAudit({ entityType: "Organization", entityId: orgId, action: "update", field: "linkedClientId", oldValue: org.linkedClientId, newValue: clientId, actorId: actor.userId })
   );
 }
+
+/** Every active client workspace the company manages, with its linked Client (the weekly reports' list, docs/client-weekly-report-plan.md). */
+export async function managedWorkspaceLinks(orgId: string) {
+  return prisma.organization.findMany({
+    where: { managedByOrgId: orgId, status: "ACTIVE" },
+    orderBy: { name: "asc" },
+    select: { id: true, slug: true, name: true, linkedClientId: true },
+  });
+}

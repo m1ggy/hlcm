@@ -84,7 +84,7 @@ Screenshots before and after go in `screenshots/menu-consolidation/`.
 ---
 
 ## Decisions needed
-- **M1.** Client weekly reports live under **Reports** (recommended) or as a Client workspaces tab?
+- **M1. — Done 2026-12-22:** client weekly reports live under Reports, as a tab (built with the report's phase 3).
 - **M2.** Licensing Projects: fold into Applications (recommended) or keep as its own item?
 - **M3.** My tasks: one combined page with an "All" tab (recommended), or tabs only?
 - **M4.** End of day at the top, as a daily action (recommended), or under Work?

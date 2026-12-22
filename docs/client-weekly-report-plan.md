@@ -81,11 +81,15 @@ Empty sections are dropped. A completely quiet week still produces a one-page "N
 - Emoji and tabs in end-of-day text don't break it (shared `embedPdfFont`).
 
 ### Phase 3 — UI
-- Route `GET /api/clients/[id]/weekly-report?week=YYYY-MM-DD` returns the PDF (inline, so it opens in a tab). Uses the same 401/403/404 pattern as `/api/export/clients/[id]`, and is limited to roles that can see the client.
-- Client page: a **"Weekly report"** button opens a small dialog with a week picker (default: last week), "Preview" (in-browser, like `pdf-preview-dialog.tsx`) and "Download".
-- Editable intro: before downloading, staff can rewrite the brief paragraph. It is saved per client and week (R3).
-- **Batch from the parent workspace:** a "Client weekly reports" tab on Reports (recommended in docs/menu-consolidation-plan.md, M1; alternative: a tab on `/client-workspaces` next to Progress) lists every linked client for a chosen week, with activity counts. Staff can open any one, or "Download all" as a zip with one PDF per client. Clients with no activity are greyed out.
-- Workspaces with no linked CRM client (`linkedClientId` null) appear in that tab with a "Link a client" prompt. They get no report until they're linked.
+
+**Done 2026-12-22.** Tests: `tests/client-weekly-report-export.test.ts` (6). Screenshots (local demo data): `screenshots/weekly-report/client-page.png`, `reports-weekly.png`, `local-oakview.png`. As built:
+- **Client page**: a "Weekly report" button in the header opens a dialog with a week picker (last week first, 7 weeks before it, and this week so far), the PDF preview, "Open in new tab" and "Download PDF" (`src/components/clients/weekly-report-dialog.tsx`).
+- **Route** `GET /api/clients/[id]/weekly-report?week=YYYY-MM-DD[&inline=1]` (default last week; a non-Monday falls back to last week). ADMIN/MANAGER/STAFF and up, as for the client page; 404 for an unknown client.
+- **Reports → Client weekly reports** (`/reports/weekly`, decided M1): Reports gets tabs ("Services & clients", "Client weekly reports"). The list shows every active client with an active application or a linked workspace, with the week's completed, updates, emails & letters and files. Quiet clients are greyed out with "No activity". Each row has Open and PDF. **Download all** (`GET /api/reports/weekly?week=…[&quiet=1]`) gives a zip with one PDF per client who had activity (`src/lib/zip.ts`, Node's zlib, no new dependency).
+- **Unlinked workspaces** are listed under the table with a link to Client workspaces, where they're linked. On production only 1 of 51 workspaces is linked (2026-12-21), so most reports have no workspace part until they are.
+- Branding: the default invoice profile's logo and name (else the workspace name); "Prepared by" is whoever makes the report.
+- "Coming up" is capped at 15 lines in the PDF, with "…and N more open items".
+- **Not done**: editing the summary paragraph before downloading (R3 is still open, and saving it needs a new table).
 
 ### Phase 4 — send it (after the user sees Phase 3)
 - "Email to client" from the dialog: picks from `ClientContact` emails (and the workspace's OWNER/CLIENT users), uses the existing `sendEmail({ attachments })` (`src/lib/email.ts:148`), and is logged as an OUTBOUND correspondence entry with the PDF attached, so there is a record of what was sent.

@@ -5,7 +5,7 @@ import { generateClientWeeklyReportPdf, groupWork, weekLabel } from "@/lib/clien
 import { pdfText as rawText } from "./pdf-text";
 
 // The PDF stores WinAnsi bytes; read the dashes and bullet back as themselves.
-const pdfText = (bytes: Uint8Array) => rawText(bytes).replace(/\x96/g, "–").replace(/\x97/g, "—").replace(/\x95/g, "•");
+const pdfText = (bytes: Uint8Array) => rawText(bytes).replace(/\x96/g, "–").replace(/\x97/g, "—").replace(/\x95/g, "•").replace(/\x85/g, "…");
 
 // The client weekly report PDF (docs/client-weekly-report-plan.md, Phase 2):
 // pure drawing from a fixture, so no database here.
@@ -135,5 +135,13 @@ describe("weekly report PDF", () => {
     const text = pdfText(bytes);
     expect(text).toContain(`Page ${pages} of ${pages}`);
     expect(text).toContain("Task 119 ?");
+  });
+
+  it("caps Coming up and counts the rest", async () => {
+    const many = Array.from({ length: 20 }, (_, i) => ({ title: `Item ${i}`, due: "2026-12-09", overdue: false, blocked: false, waitingOnClient: false, place: app }));
+    const text = pdfText(await generateClientWeeklyReportPdf(fixture({ upcoming: many }), branding));
+    expect(text).toContain("Item 14");
+    expect(text).not.toContain("Item 15");
+    expect(text).toContain("…and 5 more open items");
   });
 });
