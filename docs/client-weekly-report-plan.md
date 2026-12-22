@@ -89,6 +89,7 @@ Empty sections are dropped. A completely quiet week still produces a one-page "N
 - **Unlinked workspaces** are listed under the table with a link to Client workspaces, where they're linked. On production only 1 of 51 workspaces is linked (2026-12-21), so most reports have no workspace part until they are.
 - Branding: the default invoice profile's logo and name (else the workspace name); "Prepared by" is whoever makes the report.
 - "Coming up" is capped at 15 lines in the PDF, with "…and N more open items".
+- **Developers only for now** (decided 2026-12-22): the button, the Reports tab and both download routes check `canSeeWeeklyReports` in `src/lib/client-weekly-report-access.ts`. Set `WEEKLY_REPORTS_FOR_EVERYONE = true` when the feature is finished.
 - **Not done**: editing the summary paragraph before downloading (R3 is still open, and saving it needs a new table).
 
 ### Phase 4 — send it (after the user sees Phase 3)

@@ -13,7 +13,7 @@ vi.mock("@/lib/rbac", () => {
     ForbiddenError,
     UnauthorizedError,
     requireRole: async (roles: string[]) => {
-      if (!roles.includes(who.user.role)) throw new ForbiddenError();
+      if (!roles.includes(who.user.role) && who.user.role !== "DEVELOPER" && who.user.role !== "OWNER") throw new ForbiddenError();
       return { user: who.user };
     },
   };
@@ -35,6 +35,7 @@ import {
   weekChoices,
 } from "@/lib/client-weekly-report-export";
 import { pdfText } from "./pdf-text";
+import { WEEKLY_REPORTS_FOR_EVERYONE, canSeeWeeklyReports } from "@/lib/client-weekly-report-access";
 
 const HOME = { id: "org_cwe_home", slug: "cwe-home", name: "CWE Home" };
 const LINKED = { id: "org_cwe_ws", slug: "cwe-ws", name: "Busy Workspace" };
@@ -73,7 +74,7 @@ beforeAll(async () => {
   const h = tenantDb(HOME.id);
   const ada = (await h.user.create({ data: { name: "Ada Admin", email: "ada@cwe-home.test", passwordHash: "x", role: "ADMIN" } })).id;
   const mo = (await h.user.create({ data: { name: "Mo Manager", email: "mo@cwe-home.test", passwordHash: "x", role: "STAFF" } })).id;
-  who.user = { id: mo, organizationId: HOME.id, role: "STAFF", name: "Mo Manager" };
+  who.user = { id: mo, organizationId: HOME.id, role: "DEVELOPER", name: "Mo Manager" };
 
   busy = (await h.client.create({ data: { name: "Busy Bee", businessName: "Busy Bee Care LLC", createdById: ada } })).id;
   quiet = (await h.client.create({ data: { name: "Quiet Co", createdById: ada } })).id;
@@ -134,11 +135,16 @@ describe("the Reports list", () => {
     expect(unlinked.map((w) => w.name)).toEqual([LOOSE.name]);
   });
 
-  it("is for staff and up only", async () => {
+  it("is for developers only until it's switched on for everyone", async () => {
     const before = who.user.role;
-    who.user.role = "CLIENT";
-    await expect(inHome(() => listWeeklyReports(MONDAY))).rejects.toBeInstanceOf(ForbiddenError);
+    for (const role of ["CLIENT", "STAFF", "ADMIN"]) {
+      who.user.role = role;
+      await expect(inHome(() => listWeeklyReports(MONDAY))).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(inHome(() => renderClientWeeklyReport(busy, MONDAY))).rejects.toBeInstanceOf(ForbiddenError);
+    }
     who.user.role = before;
+    expect(canSeeWeeklyReports("DEVELOPER")).toBe(true);
+    expect(canSeeWeeklyReports("STAFF")).toBe(WEEKLY_REPORTS_FOR_EVERYONE);
   });
 });
 

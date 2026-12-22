@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { Download, ExternalLink, Link2 } from "lucide-react";
 import { auth } from "@/auth";
 import { listWeeklyReports } from "@/lib/client-weekly-report-export";
+import { canSeeWeeklyReports } from "@/lib/client-weekly-report-access";
 import { weekLabel } from "@/lib/client-weekly-report-pdf";
 import { addDays } from "@/lib/work-summary";
 import { PageInfoButton } from "@/components/shared/page-info-button";
@@ -20,7 +21,7 @@ const SELECT_CLASS =
 // workspace, the chosen week's numbers, each one's PDF, and "Download all".
 export default async function WeeklyReportsPage({ searchParams }: { searchParams: Promise<{ week?: string }> }) {
   const session = await auth();
-  if (!session?.user || !["ADMIN", "MANAGER", "STAFF", "OWNER", "DEVELOPER", "ACCOUNTANT"].includes(session.user.role)) notFound();
+  if (!session?.user || !canSeeWeeklyReports(session.user.role)) notFound();
   const { week } = await searchParams;
   const { monday, weeks, rows, unlinked } = await listWeeklyReports(week ?? null);
   const label = (w: string) => weekLabel(w, addDays(w, 6));

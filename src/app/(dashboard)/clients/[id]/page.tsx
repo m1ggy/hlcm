@@ -64,6 +64,7 @@ import { CaregiverClientProfile } from "@/components/clients/caregiver-client-pr
 import { ClientWorkspaceCard } from "@/components/clients/client-workspace-card";
 import { WeeklyReportDialog } from "@/components/clients/weekly-report-dialog";
 import { weekPickerChoices } from "@/lib/client-weekly-report-export";
+import { canSeeWeeklyReports } from "@/lib/client-weekly-report-access";
 import { checklistsForClient } from "@/lib/service-checklists";
 
 // ?tab= picks the opening tab, so other pages (and the Overview's own
@@ -211,7 +212,7 @@ export default async function ClientDetailPage({
         primaryContact={primaryContact}
         actions={
           <>
-            <WeeklyReportDialog clientId={id} weeks={await weekPickerChoices()} />
+            {canSeeWeeklyReports(session?.user?.role) && <WeeklyReportDialog clientId={id} weeks={await weekPickerChoices()} />}
             <ServiceFormDialog
               clientId={id}
               serviceTypes={serviceTypeOptions}

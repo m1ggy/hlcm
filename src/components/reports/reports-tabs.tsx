@@ -8,7 +8,9 @@ const TABS: { key: ReportsTab; label: string; href: string }[] = [
 ];
 
 /** The Reports page's sections (docs/client-weekly-report-plan.md, Phase 3). */
-export function ReportsTabs({ current }: { current: ReportsTab }) {
+/** `showWeekly`: the weekly reports tab (developers only for now); with just one tab there's no tab bar. */
+export function ReportsTabs({ current, showWeekly = true }: { current: ReportsTab; showWeekly?: boolean }) {
+  if (!showWeekly) return null;
   return (
     <nav className="flex gap-1 border-b" aria-label="Reports sections">
       {TABS.map((t) => (

@@ -1,5 +1,6 @@
 import { currentOrganization, db } from "@/lib/db";
-import { requireRole } from "@/lib/rbac";
+import { ForbiddenError, requireRole } from "@/lib/rbac";
+import { canSeeWeeklyReports } from "@/lib/client-weekly-report-access";
 import { getDefaultInvoiceProfile, getInvoiceLogo } from "@/lib/invoice-profiles";
 import { DEFAULT_TIMEZONE, toDateInputValue } from "@/lib/time-entries";
 import { addDays, weekStartOf } from "@/lib/work-summary";
@@ -17,6 +18,8 @@ const VIEW_ROLES = ["ADMIN", "MANAGER", "STAFF"] as const;
 
 async function viewer() {
   const session = await requireRole([...VIEW_ROLES]);
+  // Developers only until it's finished (src/lib/client-weekly-report-access.ts).
+  if (!canSeeWeeklyReports(session.user.role)) throw new ForbiddenError();
   const org = await currentOrganization();
   return {
     actor: { userId: session.user.id, orgId: session.user.organizationId, role: session.user.role, name: session.user.name },

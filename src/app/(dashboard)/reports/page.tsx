@@ -14,6 +14,7 @@ import { formatCalendarDate } from "@/lib/invoice-format";
 import type { ServiceMoney } from "@/lib/service-financials";
 import { PageInfoButton } from "@/components/shared/page-info-button";
 import { ReportsTabs } from "@/components/reports/reports-tabs";
+import { canSeeWeeklyReports } from "@/lib/client-weekly-report-access";
 import { ServiceStatusBadge } from "@/components/clients/service-status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -91,7 +92,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           ))}
         </div>
       </div>
-      <ReportsTabs current="services" />
+      <ReportsTabs current="services" showWeekly={canSeeWeeklyReports(session.user.role)} />
 
       <Card>
         <CardContent>
