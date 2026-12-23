@@ -704,6 +704,27 @@ export async function workspacesForClient(actor: AssignmentActor, clientId: stri
 }
 
 /**
+ * The owner and client accounts with an email in the client workspaces
+ * linked to `clientId` (the weekly report's recipients, see
+ * src/lib/client-weekly-report-send.ts). Active, real people only.
+ */
+export async function workspaceContactsForClient(homeOrgId: string, clientId: string) {
+  const users = await prisma.user.findMany({
+    where: {
+      organization: { managedByOrgId: homeOrgId, linkedClientId: clientId, status: "ACTIVE" },
+      role: { in: ["OWNER", "CLIENT"] },
+      active: true,
+      isSupport: false,
+      assignedFromUserId: null,
+      email: { not: null },
+    },
+    orderBy: { name: "asc" },
+    select: { name: true, email: true, organization: { select: { name: true } } },
+  });
+  return users.map((u) => ({ name: u.name, email: u.email!, workspaceName: u.organization.name }));
+}
+
+/**
  * Link a client workspace to the managing company's Client record (or
  * unlink, with null). Workspace admins only; the client must be theirs.
  */

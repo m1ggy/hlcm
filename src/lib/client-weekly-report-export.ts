@@ -1,12 +1,12 @@
 import { currentOrganization, db } from "@/lib/db";
 import { ForbiddenError, requireRole } from "@/lib/rbac";
 import { canSeeWeeklyReports } from "@/lib/client-weekly-report-access";
-import { getDefaultInvoiceProfile, getInvoiceLogo } from "@/lib/invoice-profiles";
 import { DEFAULT_TIMEZONE, toDateInputValue } from "@/lib/time-entries";
 import { addDays, weekStartOf } from "@/lib/work-summary";
 import { managedWorkspaceLinks } from "@/lib/workspace-assignments";
 import { getClientWeek, type ClientWeekReport } from "@/lib/client-weekly-report";
-import { generateClientWeeklyReportPdf, weekLabel, type WeeklyReportBranding } from "@/lib/client-weekly-report-pdf";
+import { generateClientWeeklyReportPdf, weekLabel } from "@/lib/client-weekly-report-pdf";
+import { reportBranding, reportFilename } from "@/lib/client-weekly-report-send";
 import { createZip } from "@/lib/zip";
 
 // Making the client weekly report for people (docs/client-weekly-report-plan.md,
@@ -16,7 +16,7 @@ import { createZip } from "@/lib/zip";
 /** The roles that can open a client's page (getClient). */
 const VIEW_ROLES = ["ADMIN", "MANAGER", "STAFF"] as const;
 
-async function viewer() {
+export async function viewer() {
   const session = await requireRole([...VIEW_ROLES]);
   // Developers only until it's finished (src/lib/client-weekly-report-access.ts).
   if (!canSeeWeeklyReports(session.user.role)) throw new ForbiddenError();
@@ -46,23 +46,9 @@ export function parseWeek(value: string | null | undefined, timeZone: string) {
   return lastWeekMonday(timeZone);
 }
 
-function slug(text: string) {
-  return text.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "client";
-}
+export { reportFilename };
 
-export function reportFilename(report: ClientWeekReport) {
-  return `${slug(report.client.businessName || report.client.name)}-weekly-report-${report.week.from}.pdf`;
-}
-
-async function branding(org: { name: string }, preparedBy: string | null, timeZone: string): Promise<WeeklyReportBranding> {
-  const profile = await getDefaultInvoiceProfile();
-  return {
-    orgName: profile?.name || org.name,
-    logo: await getInvoiceLogo(profile),
-    preparedBy,
-    generatedOn: toDateInputValue(new Date(), timeZone),
-  };
-}
+const branding = (org: { name: string }, preparedBy: string | null, timeZone: string) => reportBranding(org.name, preparedBy, timeZone);
 
 /** One client's report as a PDF. Throws for an unknown client (Prisma's not-found). */
 export async function renderClientWeeklyReport(clientId: string, week: string | null) {

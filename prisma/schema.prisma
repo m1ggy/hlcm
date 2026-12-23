@@ -83,6 +83,7 @@ model Organization {
   assignmentsIn         WorkspaceAssignment[]   @relation("AssignmentOrg")
   eodReports            EodReport[]
   calendarEvents        CalendarEvent[]
+  clientWeeklyReportSends ClientWeeklyReportSend[]
   eodReportItems        EodReportItem[]
   eodReportComments     EodReportComment[]
   correspondence        Correspondence[]
@@ -557,6 +558,8 @@ model User {
   eodReports            EodReport[]            @relation("EodReportAuthor")
   eodReportsReopened    EodReport[]            @relation("EodReportReopenedBy")
   calendarEvents        CalendarEvent[]
+  weeklyReportsSent     ClientWeeklyReportSend[] @relation("ClientWeeklyReportSentBy")
+  weeklyReportAutoClients Client[]               @relation("ClientWeeklyReportAutoBy")
   eodReportComments     EodReportComment[]
   correspondenceCreated Correspondence[]       @relation("CorrespondenceCreatedBy")
   shareLinksCreated     ApplicationShareLink[] @relation("ShareLinkCreatedBy")
@@ -1200,9 +1203,43 @@ model Client {
   correspondence  Correspondence[]
   services        ClientService[]
 
+  // Client weekly report (docs/client-weekly-report-plan.md, Phase 4): who it
+  // is emailed to, and whether it goes out on its own every Monday. The
+  // Monday send is made in the name of whoever turned it on.
+  weeklyReportRecipients String[]                 @default([])
+  weeklyReportAutoSend   Boolean                  @default(false)
+  weeklyReportAutoBy     User?                    @relation("ClientWeeklyReportAutoBy", fields: [weeklyReportAutoById], references: [id], onDelete: SetNull)
+  weeklyReportAutoById   String?
+  weeklyReportSends      ClientWeeklyReportSend[]
+
   @@index([clientGroupId])
   @@index([organizationId])
   @@map("clients")
+}
+
+// Each time a client's weekly report was emailed (docs/client-weekly-report-plan.md,
+// Phase 4): shown in the report dialog, and the Monday send skips a week
+// that already went out.
+model ClientWeeklyReportSend {
+  id               String       @id @default(cuid())
+  organizationId   String       @default(dbgenerated("current_org_id()"))
+  organization     Organization @relation(fields: [organizationId], references: [id])
+  client           Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  clientId         String
+  // The report's Monday.
+  week             DateTime     @db.Date
+  recipients       String[]
+  // Sent by the Monday job rather than by a person pressing Send.
+  automatic        Boolean      @default(false)
+  sentBy           User?        @relation("ClientWeeklyReportSentBy", fields: [sentById], references: [id], onDelete: SetNull)
+  sentById         String?
+  // The OUTBOUND correspondence entry holding the PDF, when the client has an application to log it on.
+  correspondenceId String?
+  sentAt           DateTime     @default(now())
+
+  @@index([organizationId])
+  @@index([clientId, week])
+  @@map("client_weekly_report_sends")
 }
 
 // A labeled contact at the client — a partner, office manager, whoever else

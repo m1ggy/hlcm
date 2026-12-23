@@ -73,6 +73,24 @@ async function tickWorkSummaries() {
   }
 }
 
+// Client weekly reports (docs/client-weekly-report-plan.md, Phase 4): on
+// Mondays from 8 am each company's time, last week's PDF goes to every client
+// with "Send every Monday" on. Each send is logged and a week already sent is
+// skipped, so hourly is fine.
+async function tickWeeklyReports() {
+  const { runWeeklyReportAutoSend } = await import("@/lib/client-weekly-report-send");
+  const { forEachActiveOrg, currentOrganization } = await import("@/lib/db");
+  try {
+    await forEachActiveOrg("Client weekly reports", async (org) => {
+      const home = await currentOrganization();
+      const { sent } = await runWeeklyReportAutoSend({ id: org.id, name: home.name, timezone: org.timezone });
+      if (sent) console.log(`Client weekly reports (${org.slug}): sent ${sent}`);
+    });
+  } catch (error) {
+    console.error("Client weekly report run failed:", error);
+  }
+}
+
 // End-of-day report reminders (docs/client-portal-eod-plan.md, decided D4):
 // 6 pm in each person's / workspace's timezone; one notification per person
 // per day doubles as the "sent" mark, so hourly is fine.
@@ -152,6 +170,7 @@ export function register() {
   setInterval(tickMeetingReminders, 5 * 60 * 1000);
   setInterval(tickWorkSummaries, 60 * 60 * 1000);
   setInterval(tickEodReminders, 60 * 60 * 1000);
+  setInterval(tickWeeklyReports, 60 * 60 * 1000);
   setInterval(tickNotificationFollowups, 60 * 60 * 1000);
   setInterval(maybePurgeActivity, 60 * 60 * 1000);
   setInterval(maybePurgeTrash, 60 * 60 * 1000);

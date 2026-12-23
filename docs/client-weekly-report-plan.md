@@ -1,6 +1,6 @@
 # Client weekly report (PDF) — plan
 
-Drafted 2026-12-18. Nothing built yet.
+Drafted 2026-12-18. Phases 1–4 built (2026-12-18 to 2026-12-24); developers only until it's switched on for everyone.
 
 Ask: a weekly report for a client, as a PDF.
 
@@ -92,9 +92,15 @@ Empty sections are dropped. A completely quiet week still produces a one-page "N
 - **Developers only for now** (decided 2026-12-22): the button, the Reports tab and both download routes check `canSeeWeeklyReports` in `src/lib/client-weekly-report-access.ts`. Set `WEEKLY_REPORTS_FOR_EVERYONE = true` when the feature is finished.
 - **Not done**: editing the summary paragraph before downloading (R3 is still open, and saving it needs a new table).
 
-### Phase 4 — send it (after the user sees Phase 3)
-- "Email to client" from the dialog: picks from `ClientContact` emails (and the workspace's OWNER/CLIENT users), uses the existing `sendEmail({ attachments })` (`src/lib/email.ts:148`), and is logged as an OUTBOUND correspondence entry with the PDF attached, so there is a record of what was sent.
-- Optional automatic Monday send per client, a toggle on the client like `workWeeklyEmail`. The hourly job in `src/instrumentation.ts` already runs the workspace Monday email; attach the PDF there instead of adding a second email.
+### Phase 4 — send it
+
+**Done 2026-12-24.** Tests: `tests/client-weekly-report-send.test.ts` (7, they also pass with `TEST_RLS=1`). Migration `20261223154931_client_weekly_report_send`. As built:
+- **Email** button in the report dialog opens a panel to the right of the preview (`src/components/clients/weekly-report-send-panel.tsx`). **To**: checkboxes for the saved recipients, then the client's business email, owners, contacts and the linked workspaces' active OWNER/CLIENT accounts (`recipientSuggestions`), plus "Another email". An optional note goes at the top of the email. "Remember these people for next time" saves the list on the client (`Client.weeklyReportRecipients`). A week that already went out shows a warning with who and when, but can be sent again.
+- **The email** (`sendClientWeeklyReport` in `src/lib/client-weekly-report-send.ts`): subject "Weekly report: {client}, {week}", the note, one line of the week's numbers, signed by the sender, PDF attached, via `sendEmail`. At most 10 recipients.
+- **The record**: every send goes in `client_weekly_report_sends` (week, recipients, by whom or automatic). When the client has an active application, the send is also logged as an OUTBOUND email correspondence entry on the most recently updated one, with the PDF attached. It is **not client-visible**, so next week's report doesn't list it. A client with no application gets only the send record. The dialog lists the last 20 sends under "Sent before".
+- **Send every Monday** (checkbox in the panel; `Client.weeklyReportAutoSend`): needs at least one saved recipient, and is made in the name of whoever turned it on (`weeklyReportAutoById`, shown as "Signed by"). The hourly job (`tickWeeklyReports` in `src/instrumentation.ts` → `runWeeklyReportAutoSend`) sends last week's report on Mondays from 8 am in the company's timezone. It skips quiet weeks, weeks already sent (by hand or automatically), and clients whose signer is deactivated.
+- It is a separate email from the client workspace's own Monday summary (that one goes to the workspace's people from inside the workspace). The plan's idea of attaching the PDF to it wasn't used, because most clients have no linked workspace.
+- Still **developers only** (`canSeeWeeklyReports`): the Send panel actions go through the same `viewer()` check as the downloads.
 
 Rough size: Phase 1 one day, Phase 2 one day, Phase 3 half a day, Phase 4 half a day.
 
@@ -107,4 +113,4 @@ Rough size: Phase 1 one day, Phase 2 one day, Phase 3 half a day, Phase 4 half a
 - **R3. Intro paragraph**: AI-written and editable (recommended, consistent with W8), human-only, or none.
 - **R4. Work completed by day or by application/project? — Decided 2026-12-21:** by application/project.
 - **R5. Billing section — Decided 2026-12-21:** left out for now; a checkbox to add it can come later.
-- **R6. Sending**: download only first (recommended), or straight to email and Monday auto-send.
+- **R6. Sending — Decided 2026-12-24:** both: "Email" from the dialog and an optional Monday send per client (Phase 4).
