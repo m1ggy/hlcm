@@ -385,6 +385,18 @@ describe("fitToSession", () => {
     expect(fitToSession({ clockIn, clockOut: null }, at("10:50"), at("10:50"), now)).toEqual({ start: at("11:00"), end: at("11:00") });
   });
 
+  it("refuses intervals that would mostly be cut off to fit (a clock that jumped mid-session)", () => {
+    // Dec 24: clocked in 15:04:43, the computer's clock jumped ~17 h a minute
+    // later and the app sent 30-min intervals from clock-in onward at once.
+    const jumpIn = new Date("2026-12-24T15:04:43Z");
+    const serverNow = new Date("2026-12-24T15:05:42Z");
+    const later = (min: number) => new Date(jumpIn.getTime() + min * 60_000);
+    expect(() => fitToSession({ clockIn: jumpIn, clockOut: null }, later(0), later(30), serverNow)).toThrow(/Outside/);
+    expect(() => fitToSession({ clockIn: jumpIn, clockOut: null }, later(300), later(330), serverNow)).toThrow(/Outside/);
+    // An interval that only needs moving is still kept.
+    expect(fitToSession({ clockIn, clockOut }, at("10:58"), at("11:28"), now).start).toEqual(clockIn);
+  });
+
   it("refuses a clock more than 12 hours off", () => {
     expect(() => fitToSession({ clockIn, clockOut }, at("14:00"), new Date("2026-12-01T05:00:00Z"), now)).toThrow(/Outside/);
   });

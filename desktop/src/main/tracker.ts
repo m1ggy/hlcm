@@ -1,7 +1,7 @@
 import { serverNow } from "./clock";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { buildIntervals, domainOf, INTERVAL_MS, MAX_TICK_MS, TICK_MS, type Tick } from "./activity";
+import { buildIntervals, domainOf, INTERVAL_MS, MAX_TICK_MS, TICK_MS, timeLooksOff, type Tick } from "./activity";
 import { captureScreens } from "./capture";
 import type { QueueItem } from "./queue";
 
@@ -17,6 +17,8 @@ export type TrackerEvents = {
   enqueue: (item: QueueItem) => void;
   screenshotTaken: (at: number) => void;
   log: (message: string) => void;
+  /** Asks the server the time (any reply updates the clock offset). */
+  checkTime?: () => Promise<void>;
 };
 
 type WindowSample = { app: string; exe?: string; title: string; domain?: string };
@@ -103,7 +105,27 @@ export class Tracker {
     if (this.ticking || !this.session) return;
     this.ticking = true;
     try {
-      const now = serverNow();
+      let now = serverNow();
+      if (timeLooksOff(this.lastTickAt, now)) {
+        // Asleep, or the computer's clock just jumped. The app keeps the
+        // gap between the computer's clock and the server's, so a clock that
+        // Windows sets forward by hours made "now" hours ahead until the
+        // next reply, and 30-min intervals for all that time went up at
+        // once. Ask first; after a real sleep the server agrees.
+        await this.events.checkTime?.().catch((error) => this.events.log(`tracker: time check failed ${(error as Error).message}`));
+        if (!this.session) return;
+        now = serverNow();
+      }
+      if (now < this.sliceStart) {
+        // The time went back before the open slice (a clock put right after
+        // one that ran ahead): start a fresh slice from now.
+        this.events.log(`tracker: time went back ${Math.round((this.sliceStart - now) / 1000)} s, starting a fresh slice`);
+        this.ticks = [];
+        this.sliceStart = Math.max(this.session.clockIn, now - MAX_TICK_MS);
+        this.lastTickAt = this.sliceStart;
+        this.windowIndex = -1;
+        this.planWindow(now);
+      }
       const sample = await sampleWindow();
       if (!this.session) return;
       const sec = Math.min(now - this.lastTickAt, MAX_TICK_MS) / 1000;

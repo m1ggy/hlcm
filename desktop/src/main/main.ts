@@ -741,6 +741,9 @@ if (!app.requestSingleInstanceLock()) {
         broadcast();
       },
       log,
+      checkTime: async () => {
+        await api?.request("/me");
+      },
     });
     registerIpc();
 

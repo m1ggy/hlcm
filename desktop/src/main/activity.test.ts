@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildIntervals, domainOf, INTERVAL_MS, type Tick } from "./activity";
+import { buildIntervals, domainOf, INTERVAL_MS, timeLooksOff, type Tick } from "./activity";
 
 const T0 = Date.parse("2026-10-30T14:00:00Z");
 let n = 0;
@@ -52,4 +52,12 @@ test("domainOf keeps only the bare domain", () => {
   assert.equal(domainOf("https://docs.google.com/document/d/123"), "docs.google.com");
   assert.equal(domainOf("not a url"), undefined);
   assert.equal(domainOf(undefined), undefined);
+});
+
+test("a jump of more than 2 minutes between ticks is checked with the server", () => {
+  assert.equal(timeLooksOff(T0, T0 + 5_000), false);
+  assert.equal(timeLooksOff(T0, T0 + 119_000), false);
+  // Windows setting a wrong clock forward by 17 hours, or back.
+  assert.equal(timeLooksOff(T0, T0 + 17 * 3600_000), true);
+  assert.equal(timeLooksOff(T0, T0 - 10 * 60_000), true);
 });

@@ -9,6 +9,15 @@ export const INTERVAL_MS = 30 * 60 * 1000;
 // A tick never claims more than this, so a timer stall or sleep can't
 // inflate one tick into minutes of app time.
 export const MAX_TICK_MS = 2 * TICK_MS;
+// Ticks are 5 s apart. A bigger jump means the computer slept, or its clock
+// was just changed (Windows correcting a wrong clock after startup): the
+// tracker asks the server the time before trusting it.
+export const CLOCK_CHECK_GAP_MS = 2 * 60 * 1000;
+
+/** Whether the time since the last tick is too odd to trust without asking the server. */
+export function timeLooksOff(lastTickAt: number, now: number): boolean {
+  return Math.abs(now - lastTickAt) > CLOCK_CHECK_GAP_MS;
+}
 
 export type Tick = {
   /** End of the period this tick covers (ms epoch). */
