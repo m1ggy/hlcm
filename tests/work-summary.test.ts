@@ -303,6 +303,51 @@ describe("the evening text", () => {
   });
 });
 
+describe("the managing company's managers who follow a client's updates", () => {
+  const at = (hour: number) => new Date(`${today}T${String(hour).padStart(2, "0")}:00:00Z`);
+  const homeUsers = () => tenantDb(HOME.id).user;
+  beforeAll(async () => {
+    // Mo is a manager here and opted in at home; Val opted in too but is only staff here.
+    await homeUsers().updateMany({ where: { email: "mo@ws-home.test" }, data: { clientUpdates: true, phone: "+15555550200" } });
+    await homeUsers().updateMany({ where: { email: "val@ws-home.test" }, data: { clientUpdates: true, phone: "+15555550201" } });
+    await prisma.organization.update({ where: { id: CLIENT.id }, data: { workDailyText: true } });
+    forgetOrg(CLIENT.slug);
+  });
+  afterAll(async () => {
+    await homeUsers().updateMany({ where: { email: { in: ["mo@ws-home.test", "val@ws-home.test"] } }, data: { clientUpdates: false, phone: null } });
+    await prisma.organization.update({ where: { id: CLIENT.id }, data: { workDailyText: false } });
+    forgetOrg(CLIENT.slug);
+  });
+
+  it("get the evening text at their home number, naming the client", async () => {
+    await inClient(async () => {
+      await tenantDb(CLIENT.id).workSummaryNote.updateMany({ where: { period: "DAY", date: new Date(`${today}T00:00:00Z`) }, data: { textedAt: null, textedCount: null, textSkip: false } });
+      await runSummaryJob(CLIENT.slug, at(20));
+      expect(sms.text).toHaveBeenCalledTimes(2);
+      const mine = sms.text.mock.calls.find(([to]) => to.phone === "+15555550200")!;
+      expect(mine[0].id).toBe(manager.userId); // logged against the linked account here
+      expect(mine[1]).toMatch(/^Client Co update, /);
+      expect(sms.text.mock.calls.some(([to]) => to.phone === "+15555550201")).toBe(false);
+      const note = await tenantDb(CLIENT.id).workSummaryNote.findFirstOrThrow({ where: { period: "DAY", date: new Date(`${today}T00:00:00Z`) } });
+      expect(note.textedCount).toBe(2);
+    });
+  });
+
+  it("get their own copy of the Monday email", async () => {
+    await inClient(async () => {
+      await tenantDb(CLIENT.id).workSummaryNote.deleteMany({ where: { period: "WEEK" } });
+      await runSummaryJob(CLIENT.slug, at(9));
+      expect(mail.send).toHaveBeenCalledTimes(2);
+      const [client, mo] = mail.send.mock.calls.map((c) => c[0]);
+      expect(client.to).toContain("cat@ws-client.test");
+      expect(client.to).not.toContain("mo@ws-home.test"); // the client's email stays the client's
+      expect(mo.to).toBe("mo@ws-home.test");
+      expect(mo.subject).toMatch(/^Client Co weekly summary: /);
+      expect(mo.html).toBe(client.html);
+    });
+  });
+});
+
 describe("bulleted notes", () => {
   it("reads a note written as a list as its points, and leaves plain text alone", () => {
     expect(noteBullets("- Finished the intake form\n- Started on payroll\n")).toEqual(["Finished the intake form", "Started on payroll"]);

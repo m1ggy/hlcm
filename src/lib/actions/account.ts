@@ -16,7 +16,7 @@ export async function getAccount() {
   const [user, workspaceTimezone] = await Promise.all([
     db.user.findUniqueOrThrow({
       where: { id: session.user.id },
-      select: { id: true, name: true, email: true, mfaEnabled: true, emailNotificationsEnabled: true, timezone: true, phone: true, smsFormAlerts: true, smsDailyUpdates: true, smsUrgentAlerts: true, smsUnreadAlerts: true, smsOptedOutAt: true },
+      select: { id: true, name: true, email: true, mfaEnabled: true, emailNotificationsEnabled: true, timezone: true, phone: true, smsFormAlerts: true, smsDailyUpdates: true, smsUrgentAlerts: true, smsUnreadAlerts: true, smsOptedOutAt: true, clientUpdates: true },
     }),
     currentWorkspaceTimezone(),
   ]);
@@ -50,6 +50,18 @@ export async function updateTimezone(timezone: string | null) {
     action: "update_timezone",
     actorId: session.user.id,
   });
+}
+
+/**
+ * A managing company's person opting in to the updates of the client
+ * workspaces where they're a manager: each one's evening text (with a
+ * number below) and Monday summary email (src/lib/work-summary-notes.ts).
+ */
+export async function updateClientUpdates(enabled: boolean) {
+  const session = await requireSession();
+  if (session.user.isAssigned) throw new UserFacingError("Change this from your own workspace's Account page");
+  await db.user.update({ where: { id: session.user.id }, data: { clientUpdates: enabled } });
+  await recordAudit({ entityType: "User", entityId: session.user.id, action: "update", actorId: session.user.id, field: "clientUpdates", newValue: enabled });
 }
 
 export async function updateEmailNotifications(enabled: boolean) {

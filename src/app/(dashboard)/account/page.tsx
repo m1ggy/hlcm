@@ -7,6 +7,8 @@ import { EmailNotificationsToggle } from "@/components/account/email-notificatio
 import { TimezoneSection } from "@/components/account/timezone-section";
 import { TextAlertsSection } from "@/components/account/text-alerts-section";
 import { BrowserAlertsSetting } from "@/components/account/browser-alerts-setting";
+import { ClientUpdatesToggle } from "@/components/account/client-updates-toggle";
+import { hasActiveAssignments } from "@/lib/workspace-assignments";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 export default async function AccountPage() {
@@ -27,6 +29,9 @@ export default async function AccountPage() {
           { kind: "urgent" as const, enabled: account.smsUrgentAlerts },
           { kind: "unread" as const, enabled: account.smsUnreadAlerts },
         ];
+  // Someone of the managing company assigned to client workspaces can follow
+  // their updates (User.clientUpdates); texts need the number below.
+  const showClientUpdates = !linked && !caregiver && session?.user ? await hasActiveAssignments(session.user.id) : false;
 
   return (
     <div className="max-w-2xl space-y-6">
@@ -60,6 +65,11 @@ export default async function AccountPage() {
         </CardHeader>
         <CardContent>
           <EmailNotificationsToggle initialEnabled={account.emailNotificationsEnabled} />
+          {showClientUpdates && (
+            <div className="mt-3">
+              <ClientUpdatesToggle initialEnabled={account.clientUpdates} hasPhone={Boolean(account.phone)} />
+            </div>
+          )}
           <div className="mt-5 border-t pt-5">
             <BrowserAlertsSetting />
           </div>

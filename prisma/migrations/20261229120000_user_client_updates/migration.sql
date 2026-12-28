@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "clientUpdates" BOOLEAN NOT NULL DEFAULT false;

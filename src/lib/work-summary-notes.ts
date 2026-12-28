@@ -1,5 +1,7 @@
 import { db } from "@/lib/db";
 import { getOrgBySlug, managingOrgName } from "@/lib/tenant";
+import { clientUpdateSubscribers } from "@/lib/workspace-assignments";
+import { normalizePhone } from "@/lib/form-logic";
 import { fitSms, isPlatformSmsConfigured, textUser } from "@/lib/sms";
 import { UserFacingError } from "@/lib/user-facing-error";
 import { recordAudit } from "@/lib/audit";
@@ -192,13 +194,27 @@ async function sendDayText(org: { id: string; name: string; kind: "FULL" | "TASK
   const note = marker
     ? await db.workSummaryNote.update({ where: { id: marker.id }, data: { textedAt: sentAt, textedCount: 0 } })
     : await db.workSummaryNote.create({ data: { period: "DAY", date: asDate(today), body: "", source: "AI", textedAt: sentAt, textedCount: 0 } });
-  if (people.length === 0) return;
+  // The managing company's managers here who opted in (User.clientUpdates):
+  // their number lives on the home account; the text is logged against
+  // their linked account here, as urgent alerts are (src/lib/work-urgent.ts).
+  const managers = (await clientUpdateSubscribers(org.id)).flatMap((m) => {
+    const phone = m.phone ? normalizePhone(m.phone) : null;
+    return phone && !m.smsOptedOutAt ? [{ id: m.linkedUserId, phone, smsOptedOutAt: null }] : [];
+  });
+  if (people.length === 0 && managers.length === 0) return;
 
   const { appUrl } = await getEmailBranding();
-  const body = dayTextBody({ from: (await managingOrgName(org.id)) ?? org.name, day: today, text, link: `${appUrl}/work/summary?day=${today}` });
+  const link = `${appUrl}/work/summary?day=${today}`;
+  const body = dayTextBody({ from: (await managingOrgName(org.id)) ?? org.name, day: today, text, link });
+  // The managers follow many clients: theirs names the client instead.
+  const managerBody = dayTextBody({ from: org.name, day: today, text, link });
   let sent = 0;
   for (const person of people) {
     const r = await textUser(person, body, { purpose: "WORK_DAY_TEXT", entityId: note.id });
+    if (r.ok) sent++;
+  }
+  for (const person of managers) {
+    const r = await textUser(person, managerBody, { purpose: "WORK_DAY_TEXT", entityId: note.id });
     if (r.ok) sent++;
   }
   await db.workSummaryNote.update({ where: { id: note.id }, data: { textedCount: sent } });
@@ -259,7 +275,7 @@ export async function checklistWeekHtml(monday: string, sunday: string, timeZone
   return `<p style="margin:20px 0 8px;font-weight:600;font-size:15px">Your checklists</p>${blocks.join("")}`;
 }
 
-async function sendWeeklyEmail(org: { name: string; kind: "FULL" | "TASKS"; workShowHoursToClient: boolean }, monday: string, timeZone: string) {
+async function sendWeeklyEmail(org: { id: string; name: string; kind: "FULL" | "TASKS"; workShowHoursToClient: boolean }, monday: string, timeZone: string) {
   const marker = await db.workSummaryNote.findFirst({ where: { period: "WEEK", date: asDate(monday) } });
   if (marker?.emailedAt) return;
   const week = await getWeekSummary({ monday, timeZone, orgKind: org.kind, withHours: org.workShowHoursToClient });
@@ -272,7 +288,14 @@ async function sendWeeklyEmail(org: { name: string; kind: "FULL" | "TASKS"; work
     where: { active: true, isSupport: false, assignedFromUserId: null, emailNotificationsEnabled: true, role: { not: "CAREGIVER" } },
     select: { email: true },
   });
-  if (recipients.length === 0) return;
+  // The managing company's managers here who opted in get their own copy,
+  // so the client's email stays addressed to the client's people only.
+  const managerEmails = [
+    ...new Set(
+      (await clientUpdateSubscribers(org.id)).flatMap((m) => (m.email && m.emailNotificationsEnabled ? [m.email.toLowerCase()] : []))
+    ),
+  ].filter((e) => !recipients.some((r) => r.email?.toLowerCase() === e));
+  if (recipients.length === 0 && managerEmails.length === 0) return;
 
   const { appUrl, brand } = await getEmailBranding();
   const t = week.totals;
@@ -299,17 +322,15 @@ async function sendWeeklyEmail(org: { name: string; kind: "FULL" | "TASKS"; work
     `<table role="presentation" cellpadding="0" cellspacing="0" style="font-size:14px;line-height:1.5">${dayRows}</table>` +
     (await checklistWeekHtml(monday, week.to, timeZone));
 
-  await sendEmail({
-    to: recipients.map((r) => r.email),
-    subject: `Your week with ${brand}: ${stats}`,
-    html: renderEmailLayout({
-      heading: "Weekly summary",
-      bodyHtml,
-      ctaLabel: "See the full week",
-      ctaUrl: link,
-      preheader: week.note ? (noteBullets(week.note.body)?.join(" · ") ?? week.note.body).slice(0, 140) : stats,
-      appUrl,
-      brand,
-    }),
+  const html = renderEmailLayout({
+    heading: "Weekly summary",
+    bodyHtml,
+    ctaLabel: "See the full week",
+    ctaUrl: link,
+    preheader: week.note ? (noteBullets(week.note.body)?.join(" · ") ?? week.note.body).slice(0, 140) : stats,
+    appUrl,
+    brand,
   });
+  if (recipients.length > 0) await sendEmail({ to: recipients.map((r) => r.email), subject: `Your week with ${brand}: ${stats}`, html });
+  for (const to of managerEmails) await sendEmail({ to, subject: `${org.name} weekly summary: ${stats}`, html });
 }

@@ -516,6 +516,11 @@ model User {
   // A client-side user's own opt-in to the evening text of their workspace's
   // day note (Organization.workDailyText).
   smsDailyUpdates           Boolean      @default(false)
+  // A managing company's own person (CTK) opting in to the client
+  // workspaces' updates where they're assigned as a manager: each one's
+  // evening text (needs their phone) and Monday summary email. Set on the
+  // home account; the linked accounts read it (src/lib/work-summary-notes.ts).
+  clientUpdates             Boolean      @default(false)
   // Texted when a workspace task they're on (or, as an Owner/Admin/Manager,
   // any task in the workspace) is marked Urgent. On by default for anyone
   // with a phone; they can turn it off on Account, or an admin on Edit user.

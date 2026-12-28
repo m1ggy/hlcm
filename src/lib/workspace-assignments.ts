@@ -555,6 +555,33 @@ export async function homeTextSettings(homeUserIds: string[]) {
   });
 }
 
+/**
+ * The managing company's managers assigned to `orgId` who opted in to its
+ * updates (User.clientUpdates on their home account): their linked account
+ * here, and the email, number and texting state from home.
+ */
+export async function clientUpdateSubscribers(orgId: string) {
+  const rows = await prisma.workspaceAssignment.findMany({
+    where: {
+      orgId,
+      active: true,
+      role: "MANAGER",
+      user: { active: true },
+      homeUser: { active: true, clientUpdates: true },
+    },
+    select: {
+      userId: true,
+      homeUser: { select: { email: true, phone: true, emailNotificationsEnabled: true, smsOptedOutAt: true } },
+    },
+  });
+  return rows.map((r) => ({ linkedUserId: r.userId, ...r.homeUser }));
+}
+
+/** Whether `homeUserId` is assigned anywhere now (the Account page shows the client-updates opt-in then). */
+export async function hasActiveAssignments(homeUserId: string) {
+  return (await prisma.workspaceAssignment.count({ where: { homeUserId, active: true } })) > 0;
+}
+
 // ---- Service checklists (docs/service-checklists-plan.md) -------------------
 
 const CHECKLIST_MANAGER_ROLES = ["OWNER", "ADMIN", "DEVELOPER", "MANAGER"];
