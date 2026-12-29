@@ -5,11 +5,12 @@ import { runAsTenant, tenantDb } from "@/lib/db";
 import { forgetOrg } from "@/lib/tenant";
 import { isValidOrgSlug, PLATFORM_SLUG } from "@/lib/tenant-host";
 import { seedOrganization } from "@/lib/org-seed";
-import { sendInviteEmail } from "@/lib/auth-emails";
+import { sendInviteEmail, sendPasswordResetEmail } from "@/lib/auth-emails";
 import { UserFacingError } from "@/lib/user-facing-error";
-import { assignToWorkspace, setWorkspaceSetup, type AssignableRole } from "@/lib/workspace-assignments";
+import { assignToWorkspace, endAssignmentsForHomeUser, setWorkspaceSetup, type AssignableRole } from "@/lib/workspace-assignments";
 import { createStarterProject } from "@/lib/work-starter";
 import { generatePassword } from "@/lib/generated-password";
+import { CONSOLE_ROLES, type ConsoleRole } from "@/lib/platform-roles";
 
 /**
  * How a new owner gets in: an emailed invite to choose their own password,
@@ -52,6 +53,8 @@ export type PlatformOrganization = {
   /** Activity monitoring add-on granted (docs/activity-monitoring-plan.md); the owner switches it on. */
   activityMonitoringAddon: boolean;
   activityMonitoringEnabled: boolean;
+  timezone: string | null;
+  replyToEmail: string | null;
 };
 
 type OrgGroup<T> = { organizationId: string } & T;
@@ -80,6 +83,8 @@ export async function listOrganizations(onlyOrgId?: string): Promise<PlatformOrg
       careEnabled: true,
       activityMonitoringAddon: true,
       activityMonitoringEnabled: true,
+      timezone: true,
+      replyToEmail: true,
       managedBy: { select: { name: true } },
       // A managing company's assigned staff (linked accounts) aren't the workspace's own users.
       _count: { select: { users: { where: { isSupport: false, assignedFromUserId: null, active: true } } } },
@@ -476,6 +481,94 @@ export async function setOrganizationStatus(orgId: string, status: "ACTIVE" | "S
   if (org.slug === PLATFORM_SLUG) throw new UserFacingError("The platform organization can't be suspended");
   await prisma.organization.update({ where: { id: orgId }, data: { status } });
   forgetOrg(org.slug);
+}
+
+// --- Managing one workspace from the console ------------------------------
+
+/** What the console may edit about a workspace (its address stays: links, sessions and storage use it). */
+export type WorkspaceDetailsInput = { name: string; timezone: string | null; replyToEmail: string | null };
+
+/** Renames a workspace and sets its timezone and reply-to email. Returns what changed, as before → after. */
+export async function updateWorkspaceDetails(orgId: string, input: WorkspaceDetailsInput) {
+  const name = input.name.trim();
+  const timezone = input.timezone?.trim() || null;
+  const replyToEmail = input.replyToEmail?.trim().toLowerCase() || null;
+  if (!name) throw new UserFacingError("Name is required");
+  if (name.length > 120) throw new UserFacingError("Name is too long");
+  if (timezone && !Intl.supportedValuesOf("timeZone").includes(timezone)) throw new UserFacingError("Unrecognized timezone");
+  if (replyToEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyToEmail)) throw new UserFacingError("Enter a valid reply-to email");
+  const before = await prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { slug: true, name: true, timezone: true, replyToEmail: true } });
+  if (before.slug === PLATFORM_SLUG) throw new UserFacingError("The platform organization can't be edited here");
+  await prisma.organization.update({ where: { id: orgId }, data: { name, timezone, replyToEmail } });
+  forgetOrg(before.slug);
+  const changes: string[] = [];
+  if (before.name !== name) changes.push(`name: ${before.name} → ${name}`);
+  if (before.timezone !== timezone) changes.push(`timezone: ${before.timezone ?? "default"} → ${timezone ?? "default"}`);
+  if (before.replyToEmail !== replyToEmail) changes.push(`reply-to: ${before.replyToEmail ?? "none"} → ${replyToEmail ?? "none"}`);
+  return changes;
+}
+
+/**
+ * One of a workspace's own people (never a support or linked account, and
+ * never a developer account), for acting on from the console.
+ */
+async function consoleUser(orgId: string, userId: string) {
+  const org = await getTenantOrganization(orgId);
+  const user = await prisma.user.findFirst({
+    where: { id: userId, organizationId: org.id },
+    select: { id: true, name: true, email: true, role: true, active: true, mfaEnabled: true, isSupport: true, assignedFromUserId: true },
+  });
+  if (!user) throw new UserFacingError("User not found");
+  if (user.isSupport) throw new UserFacingError("That's a platform support account");
+  if (user.assignedFromUserId) throw new UserFacingError("That's assigned staff from the managing company — change it from their assignment");
+  if (user.role === "DEVELOPER") throw new UserFacingError("Developer accounts can only be changed directly in the database");
+  return { org, user };
+}
+
+async function otherActiveOwners(orgId: string, userId: string) {
+  return prisma.user.count({ where: { organizationId: orgId, role: "OWNER", active: true, isSupport: false, assignedFromUserId: null, id: { not: userId } } });
+}
+
+/** Changes someone's role or switches their account on or off. Keeps at least one active owner. */
+export async function updateWorkspaceUser(orgId: string, userId: string, input: { role?: ConsoleRole; active?: boolean }) {
+  const { org, user } = await consoleUser(orgId, userId);
+  const role = input.role ?? user.role;
+  const active = input.active ?? user.active;
+  if (input.role && !CONSOLE_ROLES.includes(input.role)) throw new UserFacingError("That role can't be given from the console");
+  if (input.role && input.role !== user.role && !(CONSOLE_ROLES as readonly string[]).includes(user.role)) {
+    throw new UserFacingError(`${user.name} is a ${user.role.toLowerCase()} — change their role inside the workspace`);
+  }
+  const losesOwner = user.role === "OWNER" && user.active && (role !== "OWNER" || !active);
+  if (losesOwner && (await otherActiveOwners(org.id, user.id)) === 0) {
+    throw new UserFacingError(`${user.name} is the only active owner of ${org.name} — add another owner first`);
+  }
+  if (role === user.role && active === user.active) return { user, changes: [] as string[] };
+  await tenantDb(org.id).user.update({ where: { id: user.id }, data: { role, active } });
+  // Switched off here = no longer working in any client workspace either (same as Admin → Users).
+  if (user.active && !active) await endAssignmentsForHomeUser(user.id);
+  const changes: string[] = [];
+  if (role !== user.role) changes.push(`role ${user.role} → ${role}`);
+  if (active !== user.active) changes.push(active ? "reactivated" : "deactivated");
+  return { user, changes };
+}
+
+/** Emails someone a set-password link: their invite again if it's still outstanding, otherwise a password reset. */
+export async function sendWorkspaceUserPasswordLink(orgId: string, userId: string, invitedBy?: string) {
+  const { org, user } = await consoleUser(orgId, userId);
+  if (!user.active) throw new UserFacingError(`${user.name} is deactivated — reactivate them first`);
+  if (!user.email) throw new UserFacingError(`${user.name} has no email address`);
+  const pendingInvite = (await prisma.authToken.count({ where: { userId: user.id, kind: "INVITE", usedAt: null } })) > 0;
+  const recipient = { id: user.id, name: user.name, email: user.email };
+  await runAsTenant(org, () => (pendingInvite ? sendInviteEmail({ ...recipient, role: user.role }, invitedBy) : sendPasswordResetEmail(recipient)));
+  return { user, kind: pendingInvite ? ("invite" as const) : ("reset" as const) };
+}
+
+/** Turns off someone's two-factor sign-in (lost phone). They can set it up again from their Account page. */
+export async function resetWorkspaceUserMfa(orgId: string, userId: string) {
+  const { org, user } = await consoleUser(orgId, userId);
+  if (!user.mfaEnabled) throw new UserFacingError(`${user.name} doesn't have two-factor sign-in on`);
+  await tenantDb(org.id).user.update({ where: { id: user.id }, data: { mfaEnabled: false, mfaSecret: null } });
+  return { user };
 }
 
 /**

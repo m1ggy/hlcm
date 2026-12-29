@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -12,7 +12,10 @@ import {
   resendOwnerInvitesFromPlatform,
   setOrganizationStatusFromPlatform,
   setWorkspaceSetupFromPlatform,
+  updateWorkspaceDetailsFromPlatform,
 } from "@/lib/actions/platform";
+import { timezoneLabel } from "@/lib/time-entries";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import type { OwnerPasswordMode, PlatformOrganization } from "@/lib/platform";
 import { PasswordReveal } from "@/components/shared/password-reveal";
 import { unexpectedErrorMessage } from "@/lib/action-result";
@@ -584,6 +587,76 @@ function InviteOwnerDialog({ org }: { org: Org }) {
   );
 }
 
+/** Rename a workspace, and set its timezone and reply-to email. The address can't change here. */
+function EditDetailsDialog({ org }: { org: Org }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(org.name);
+  const [timezone, setTimezone] = useState<string | null>(org.timezone);
+  const [replyToEmail, setReplyToEmail] = useState(org.replyToEmail ?? "");
+  const zones = useMemo(() => Object.fromEntries(Intl.supportedValuesOf("timeZone").map((z) => [z, timezoneLabel(z)])), []);
+  const { isPending, run } = useAction();
+
+  function save() {
+    run(
+      () => updateWorkspaceDetailsFromPlatform(org.id, { name, timezone, replyToEmail: replyToEmail || null }),
+      () => {
+        toast.success(`${name.trim()} saved`);
+        setOpen(false);
+      }
+    );
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (o) {
+          setName(org.name);
+          setTimezone(org.timezone);
+          setReplyToEmail(org.replyToEmail ?? "");
+        }
+      }}
+    >
+      <DialogTrigger render={<Button variant="ghost" size="sm">Edit details</Button>} />
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Edit {org.name}</DialogTitle>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          <div className="space-y-1">
+            <Label htmlFor={`edit-name-${org.id}`}>Name</Label>
+            <Input id={`edit-name-${org.id}`} value={name} onChange={(e) => setName(e.target.value)} required maxLength={120} />
+            <p className="text-xs text-muted-foreground">Shown in the sidebar, on the sign-in page, and on the emails and PDFs it sends.</p>
+          </div>
+          <div className="space-y-1">
+            <Label>Address</Label>
+            <p className="font-mono text-sm text-muted-foreground">{org.url.replace(/^https?:\/\//, "")}</p>
+            <p className="text-xs text-muted-foreground">Stays the same, so links people already have keep working.</p>
+          </div>
+          <div className="space-y-1">
+            <Label>Timezone</Label>
+            <SearchableSelect items={zones} value={timezone} onValueChange={setTimezone} placeholder="Server default" searchPlaceholder="Search timezones..." />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor={`edit-reply-${org.id}`}>Reply-to email</Label>
+            <Input id={`edit-reply-${org.id}`} type="email" value={replyToEmail} onChange={(e) => setReplyToEmail(e.target.value)} placeholder="None" />
+          </div>
+          <Button type="submit" className="w-full" loading={isPending}>
+            Save
+          </Button>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** The console's actions on one workspace — its row in the list and its details page. */
 export function WorkspaceActions({ org, organizations }: { org: Org; organizations: Org[] }) {
   const { isPending, run } = useAction();
@@ -623,6 +696,7 @@ export function WorkspaceActions({ org, organizations }: { org: Org; organizatio
       <Button variant="ghost" size="sm" disabled={isPending || suspended} onClick={openSupport} title={suspended ? "Reactivate it to open it" : undefined}>
         Open workspace
       </Button>
+      <EditDetailsDialog org={org} />
       <SetupDialog org={org} organizations={organizations} />
       <InviteOwnerDialog org={org} />
       <Button variant="ghost" size="sm" disabled={isPending || suspended} onClick={resendInvite}>

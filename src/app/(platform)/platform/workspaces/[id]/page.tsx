@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { getOrganizationDetailForPlatform, listOrganizationsForPlatform, platformAdminHasMfa } from "@/lib/actions/platform";
 import { WorkspaceActions } from "@/components/platform/platform-organizations";
+import { WorkspaceUserActions } from "@/components/platform/workspace-user-actions";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -231,6 +232,7 @@ export default async function WorkspaceDetailPage({ params }: { params: Promise<
                 <TableHead>2FA</TableHead>
                 <TableHead>Last sign-in</TableHead>
                 <TableHead>Added</TableHead>
+                <TableHead className="w-10"><span className="sr-only">Actions</span></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -246,11 +248,12 @@ export default async function WorkspaceDetailPage({ params }: { params: Promise<
                   <TableCell>{u.mfaEnabled ? "On" : "—"}</TableCell>
                   <TableCell className="whitespace-nowrap">{formatDateTime(u.lastSignInAt)}</TableCell>
                   <TableCell className="whitespace-nowrap">{formatDate(u.createdAt)}</TableCell>
+                  <TableCell className="text-right">{u.role !== "DEVELOPER" && <WorkspaceUserActions orgId={org.id} user={u} />}</TableCell>
                 </TableRow>
               ))}
               {org.users.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center text-muted-foreground">
+                  <TableCell colSpan={8} className="text-center text-muted-foreground">
                     No users.
                   </TableCell>
                 </TableRow>

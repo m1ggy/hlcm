@@ -15,13 +15,19 @@ import {
   listOrganizations,
   listStaffOf,
   resendOwnerInvites,
+  resetWorkspaceUserMfa,
+  sendWorkspaceUserPasswordLink,
   setOrganizationStatus,
+  updateWorkspaceDetails,
+  updateWorkspaceUser,
+  type WorkspaceDetailsInput,
   type CreateOrganizationInput,
   type OwnerPasswordMode,
   type PlatformOrganization,
   type PlatformOrganizationDetail,
 } from "@/lib/platform";
 import { startSupportSession } from "@/lib/support-access";
+import type { ConsoleRole } from "@/lib/platform-roles";
 import { setWorkspaceSetup } from "@/lib/workspace-assignments";
 
 // The platform console (admin.<ROOT_DOMAIN>): only DEVELOPER users (superadmins) of
@@ -163,5 +169,48 @@ export async function openSupportSessionFromPlatform(orgId: string): Promise<Act
     });
     await recordAudit({ entityType: "Organization", entityId: orgId, action: "support_session_started", actorId: session.user.id, newValue: org.slug });
     return url;
+  });
+}
+
+/** Renames a workspace and sets its timezone and reply-to email (its address stays). */
+export async function updateWorkspaceDetailsFromPlatform(orgId: string, input: WorkspaceDetailsInput): Promise<ActionResult<void>> {
+  return toActionResult(async () => {
+    const session = await requirePlatformAdmin();
+    const org = await getTenantOrganization(orgId);
+    const changes = await updateWorkspaceDetails(org.id, input);
+    if (changes.length) {
+      await recordAudit({ entityType: "Organization", entityId: org.id, action: "edit_details", actorId: session.user.id, newValue: changes.join("; ") });
+    }
+    revalidatePath("/platform");
+  });
+}
+
+/** Someone in a workspace: change their role, or deactivate / reactivate them. */
+export async function updateWorkspaceUserFromPlatform(orgId: string, userId: string, input: { role?: ConsoleRole; active?: boolean }): Promise<ActionResult<void>> {
+  return toActionResult(async () => {
+    const session = await requirePlatformAdmin();
+    const { user, changes } = await updateWorkspaceUser(orgId, userId, input);
+    if (changes.length) {
+      await recordAudit({ entityType: "Organization", entityId: orgId, action: "edit_user", actorId: session.user.id, newValue: `${user.email ?? user.name}: ${changes.join(", ")}` });
+    }
+    revalidatePath("/platform");
+  });
+}
+
+export async function sendWorkspaceUserPasswordLinkFromPlatform(orgId: string, userId: string): Promise<ActionResult<"invite" | "reset">> {
+  return toActionResult(async () => {
+    const session = await requirePlatformAdmin();
+    const { user, kind } = await sendWorkspaceUserPasswordLink(orgId, userId, session.user.name ?? undefined);
+    await recordAudit({ entityType: "Organization", entityId: orgId, action: kind === "invite" ? "resend_invite" : "send_password_reset", actorId: session.user.id, newValue: user.email ?? user.name });
+    return kind;
+  });
+}
+
+export async function resetWorkspaceUserMfaFromPlatform(orgId: string, userId: string): Promise<ActionResult<void>> {
+  return toActionResult(async () => {
+    const session = await requirePlatformAdmin();
+    const { user } = await resetWorkspaceUserMfa(orgId, userId);
+    await recordAudit({ entityType: "Organization", entityId: orgId, action: "turn_off_two_factor", actorId: session.user.id, newValue: user.email ?? user.name });
+    revalidatePath("/platform");
   });
 }
