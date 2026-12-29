@@ -13,7 +13,7 @@ import { SiteFooter, SiteHeader, getStartedHref } from "@/components/home/site-c
 
 export const metadata: Metadata = {
   title: `Pricing | ${PRODUCT_NAME}`,
-  description: `Plans for home care agencies from $149 a month. ${TRIAL_DAYS}-day free trial on Starter and Growth, and two months free when you pay annually.`,
+  description: `Plans for home care agencies from $${PLANS[0].monthly} a month. ${TRIAL_DAYS}-day free trial on Starter and Growth, and two months free when you pay annually.`,
 };
 
 // Which plan first includes each feature: 0 Starter … 3 Enterprise.
@@ -78,13 +78,13 @@ const FAQ = [
   },
   {
     q: "What counts as a user?",
-    a: "Anyone on your team who signs in: office staff, managers and caregivers. Need a few more than your plan includes? Add them for $12 a user per month.",
+    a: "Anyone on your team who signs in: office staff, managers and caregivers. Need a few more than your plan includes? Add them for $8 a user per month.",
   },
   { q: "Can I change plans later?", a: "Yes. Move up or down whenever you need to, and your data stays exactly where it is." },
   { q: "How does annual billing work?", a: "Pay for 10 months and get 12. The price per month shown on the annual switch is what that works out to." },
   {
     q: "Can you move our data over?",
-    a: "Yes. We bring in your clients, caregivers and records from spreadsheets or another system, starting at $750, and we can build your forms and checklists for you.",
+    a: "Yes. We bring in your clients, caregivers and records from spreadsheets or another system, starting at $399, and we can build your forms and checklists for you.",
   },
   {
     q: "Is my data safe?",

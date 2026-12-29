@@ -1,5 +1,7 @@
-// Carenela's public prices (PRICING.txt, draft of 2026-12-28), shown on the
-// home page and /pricing. Monthly prices in US dollars. Annual billing is
+// Carenela's public prices, shown on the
+// home page and /pricing: launch prices, about half of PRICING.txt's
+// draft of 2026-12-28, lowered on 2026-12-29 while we're just starting.
+// Monthly prices in US dollars. Annual billing is
 // "pay 10 months, get 12". Internal quote rules (discount approvals, pilot
 // offers) stay out of here: this is what the public sees.
 
@@ -23,7 +25,7 @@ export const PLANS: Plan[] = [
   {
     id: "starter",
     name: "Starter",
-    monthly: 149,
+    monthly: 79,
     users: "Up to 5 users",
     audience: "Small agencies getting organized",
     features: [
@@ -35,13 +37,13 @@ export const PLANS: Plan[] = [
       "Email notifications",
       "Audit log and two-factor login",
     ],
-    setupFee: "$299",
+    setupFee: "Free",
     trial: true,
   },
   {
     id: "growth",
     name: "Growth",
-    monthly: 299,
+    monthly: 149,
     users: "Up to 15 users",
     audience: "Growing care providers",
     includesPrevious: "Starter",
@@ -54,14 +56,14 @@ export const PLANS: Plan[] = [
       "Calendly lead booking",
       "Text message notifications",
     ],
-    setupFee: "$599",
+    setupFee: "$199",
     trial: true,
     highlight: true,
   },
   {
     id: "professional",
     name: "Professional",
-    monthly: 549,
+    monthly: 279,
     users: "Up to 40 users",
     audience: "Established agencies",
     includesPrevious: "Growth",
@@ -74,13 +76,13 @@ export const PLANS: Plan[] = [
       "AI-written weekly summaries",
       "Priority support",
     ],
-    setupFee: "$999",
+    setupFee: "$399",
     trial: false,
   },
   {
     id: "enterprise",
     name: "Enterprise",
-    monthly: 999,
+    monthly: 499,
     startingAt: true,
     users: "Unlimited users",
     audience: "Multi-location organizations",
@@ -98,7 +100,7 @@ export const PLANS: Plan[] = [
 
 export const COMPLIANCE_WORKSPACE = {
   name: "Client compliance workspace",
-  monthly: 79,
+  monthly: 49,
   audience: "For businesses getting licensed with CTK (IDOA, CILA)",
   features: [
     "Their own workspace with licensing checklists",
@@ -106,20 +108,20 @@ export const COMPLIANCE_WORKSPACE = {
     "Progress the business can see",
     "Weekly progress report",
   ],
-  note: "Free while the CTK licensing package is active, then $79 a month per business.",
+  note: "Free while the CTK licensing package is active, then $49 a month per business.",
 };
 
 export const ADD_ONS = [
-  { name: "Extra user", price: "$12", unit: "per user / month" },
-  { name: "Extra location", price: "$99", unit: "per month" },
+  { name: "Extra user", price: "$8", unit: "per user / month" },
+  { name: "Extra location", price: "$49", unit: "per month" },
   { name: "Text messages", price: "At cost + 20%", unit: "billed monthly" },
 ];
 
 export const SERVICES = [
-  { name: "Setup and onboarding", price: "From $299", detail: "Starter $299 · Growth $599 · Professional $999 · Enterprise quoted. Waived during the free trial." },
-  { name: "Data migration", price: "From $750", detail: "We move your clients, caregivers and records over from spreadsheets or another system." },
-  { name: "Training", price: "$95 / hour", detail: "Or a 4-hour block for $299, live with your team." },
-  { name: "Custom form or checklist", price: "$150 each", detail: "We build a form or service checklist to match your paperwork." },
+  { name: "Setup and onboarding", price: "Free on Starter", detail: "Growth $199 · Professional $399 · Enterprise quoted. Waived during the free trial." },
+  { name: "Data migration", price: "From $399", detail: "We move your clients, caregivers and records over from spreadsheets or another system." },
+  { name: "Training", price: "$75 / hour", detail: "Or a 4-hour block for $249, live with your team." },
+  { name: "Custom form or checklist", price: "$99 each", detail: "We build a form or service checklist to match your paperwork." },
 ];
 
 /** What a month costs on annual billing: 10 months' price spread over 12, rounded down. */

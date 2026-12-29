@@ -80,8 +80,9 @@ export function PricingPlans({ plans, getStartedHrefs }: { plans: Plan[]; getSta
                 </ul>
               </div>
               <p className="mt-auto pt-6 text-xs text-muted-foreground">
-                Setup and onboarding: {p.setupFee}
-                {p.trial ? ", waived during the trial" : ""}
+                {p.setupFee === "Free"
+                  ? "Setup and onboarding included"
+                  : `Setup and onboarding: ${p.setupFee}${p.trial ? ", waived during the trial" : ""}`}
               </p>
             </div>
           );
