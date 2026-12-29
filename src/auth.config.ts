@@ -36,6 +36,8 @@ export function isPublicPath(pathname: string) {
     pathname.startsWith("/find-workspace") ||
     // The product's public home page (src/app/home), shown on the bare root domain.
     pathname === "/home" ||
+    // Its pricing page (src/app/pricing).
+    pathname === "/pricing" ||
     pathname.startsWith("/set-password") ||
     // Platform support's one-time sign-in link (src/lib/support-access.ts).
     pathname.startsWith("/support/enter") ||

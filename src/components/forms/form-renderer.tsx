@@ -29,6 +29,7 @@ export function FormRenderer({
   description,
   preview = false,
   thankYouMessage,
+  initialAnswers,
   onSubmit,
 }: {
   fields: FormFieldDef[];
@@ -37,9 +38,11 @@ export function FormRenderer({
   /** Builder preview: behaves the same, sends nothing. */
   preview?: boolean;
   thankYouMessage?: string | null;
+  /** Answers filled in from the start (e.g. the plan picked on /pricing). */
+  initialAnswers?: Answers;
   onSubmit?: (answers: Answers, files: Record<string, File[]>) => Promise<SubmitOutcome>;
 }) {
-  const [answers, setAnswers] = useState<Answers>({});
+  const [answers, setAnswers] = useState<Answers>(() => initialAnswers ?? {});
   const [files, setFiles] = useState<Record<string, File[]>>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [showAll, setShowAll] = useState(false);
