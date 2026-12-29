@@ -9,12 +9,10 @@ import {
   ClipboardCheck,
   Clock,
   FileSignature,
-  FileText,
   FolderLock,
   HeartHandshake,
   KeyRound,
   LayoutDashboard,
-  ListChecks,
   MessageSquare,
   Receipt,
   ScrollText,
@@ -28,6 +26,7 @@ import { PRODUCT_NAME } from "@/lib/branding";
 import { PLANS, TRIAL_DAYS } from "@/lib/pricing";
 import { WorkspaceDemo } from "@/components/home/workspace-demo";
 import { LandingIntakeForm } from "@/components/home/landing-intake-form";
+import { FeatureShowcase } from "@/components/home/feature-showcase";
 import { SiteFooter, SiteHeader, getStartedHref } from "@/components/home/site-chrome";
 
 // The product's public home page, shown at "/" on the bare root domain (the
@@ -55,100 +54,6 @@ const MODULES = [
   { icon: FileSignature, label: "Documents" },
   { icon: LayoutDashboard, label: "Workspaces" },
   { icon: BarChart3, label: "Reports" },
-];
-
-// Every feature group from FEATURES.txt, written for the buyer.
-const FEATURE_GROUPS = [
-  {
-    icon: Users,
-    title: "Clients, leads and pipeline",
-    body: "Know every client, every case and every conversation.",
-    points: [
-      "Client records with contacts, owners, groups and statuses",
-      "Cases with pipeline stages and alerts when one gets stuck",
-      "Leads that arrive straight from Calendly bookings, with reminders",
-      "A log of every call, email and note, including uploaded emails",
-      "Read-only share links so a client can check progress without an account",
-    ],
-  },
-  {
-    icon: ScrollText,
-    title: "Licensing and compliance",
-    body: "Turn the licensing paperwork into a checklist anyone can follow.",
-    points: [
-      "Service checklists copied into each client's workspace",
-      "Tasks that need a file, with the right folder already picked",
-      "Completion notices that name who did what, and when",
-      "Progress across every client you're getting licensed",
-    ],
-  },
-  {
-    icon: HeartHandshake,
-    title: "Caregivers and visits",
-    body: "Schedule the care, then know it actually happened.",
-    points: [
-      "Caregivers and care recipients in one place",
-      "Visit scheduling, with missed visits and concerns flagged",
-      "Caregiver clock in and out, with location captured",
-      "Shift forms filled in at the end of each visit",
-    ],
-  },
-  {
-    icon: Clock,
-    title: "Time and activity",
-    body: "Hours you can trust, without chasing timesheets.",
-    points: [
-      "Time clock, timesheets and hours for the whole team",
-      "Desktop app for Windows and Mac with activity and screenshots",
-      "Activity rules, scores and per-person pages",
-      "Data retention limits you set",
-    ],
-  },
-  {
-    icon: Receipt,
-    title: "Billing and payroll",
-    body: "Get paid faster and pay your people on time.",
-    points: [
-      "Invoices with line items, PDFs, profiles and receipts",
-      "Online card payments through Stripe",
-      "Care recipient invoices",
-      "Payroll with attachments, locking and payouts",
-    ],
-  },
-  {
-    icon: FileText,
-    title: "Forms and documents",
-    body: "Stop retyping the same information into five places.",
-    points: [
-      "Form builder with conditional questions and a submissions inbox",
-      "Public intake forms you can put on your website",
-      "Word templates filled in from your records",
-      "DocuSign sending and tracking",
-      "Files and folders, with every upload virus-scanned",
-    ],
-  },
-  {
-    icon: ListChecks,
-    title: "Tasks, projects and EODs",
-    body: "Everyone knows what to do today, and you know what got done.",
-    points: [
-      "Projects and tasks with updates, comments and history",
-      "A Today page with what's urgent",
-      "One-box end-of-day reports, pulled from the day's task updates",
-      "A calendar with your CRM dates and your own events",
-    ],
-  },
-  {
-    icon: BarChart3,
-    title: "Reports and notifications",
-    body: "The numbers and the nudges, without asking for them.",
-    points: [
-      "Reports with filters and export",
-      "Weekly client report PDF, emailed every Monday",
-      "In-app, email and text notifications with follow-ups",
-      "Due-date digests so nothing slips",
-    ],
-  },
 ];
 
 const WORKSPACE_POINTS = [
@@ -191,7 +96,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
                 Built for home care agencies, group homes and licensing firms
               </p>
               <h1 className="font-heading text-4xl font-semibold leading-[1.1] tracking-tight sm:text-5xl lg:text-6xl">
-                Run your whole care agency from one place.
+                Run your whole care agency from{" "}
+                <span className="bg-gradient-to-r from-primary via-sky-500 to-marigold bg-clip-text text-transparent">one place.</span>
               </h1>
               <p className="max-w-xl text-lg text-muted-foreground">
                 {PRODUCT_NAME} brings your clients, licensing, caregivers, schedules, time clock, invoices and payroll together, so your team stops
@@ -266,37 +172,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           </div>
         </section>
 
-        {/* Features */}
-        <section id="features" className="scroll-mt-20">
-          <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
-            <div className="max-w-2xl">
-              <p className="text-sm font-medium text-primary">Features</p>
-              <h2 className="mt-2 font-heading text-3xl font-semibold tracking-tight sm:text-4xl">Everything your agency runs on</h2>
-              <p className="mt-3 text-lg text-muted-foreground">
-                From the first phone call with a lead to the invoice and the paycheck, every step lives in the same place, connected.
-              </p>
-            </div>
-            <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {FEATURE_GROUPS.map(({ icon: Icon, title, body, points }) => (
-                <div key={title} className="flex flex-col rounded-2xl border bg-card p-6 transition-shadow hover:shadow-md">
-                  <span className="flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                    <Icon className="size-5" aria-hidden />
-                  </span>
-                  <h3 className="mt-4 font-heading text-lg font-semibold leading-snug">{title}</h3>
-                  <p className="mt-1 text-sm text-muted-foreground">{body}</p>
-                  <ul className="mt-4 space-y-2 text-sm">
-                    {points.map((p) => (
-                      <li key={p} className="flex gap-2">
-                        <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-                        <span>{p}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
+        <FeatureShowcase getStartedHref={getStartedHref()} />
 
         {/* Client workspaces spotlight */}
         <section id="workspaces" className="scroll-mt-20 border-y bg-card">
