@@ -21,16 +21,18 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-30 border-b border-transparent bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
-        <Link href={home} aria-label={`${PRODUCT_NAME} home`}>
-          <BrandLogo />
+        <Link href={home} aria-label={`${PRODUCT_NAME} home`} className="shrink-0">
+          <BrandLogo className="h-7 sm:h-8" />
         </Link>
         <nav className="flex items-center gap-1 sm:gap-2" aria-label="Main">
-          <Link href={`${home}#features`} className={buttonVariants({ variant: "ghost", size: "sm", className: "hidden sm:inline-flex" })}>
-            Features
-          </Link>
-          <Link href="/pricing" className={buttonVariants({ variant: "ghost", size: "sm" })}>
-            Pricing
-          </Link>
+          <span className="hidden sm:contents">
+            <Link href={`${home}#features`} className={buttonVariants({ variant: "ghost", size: "sm" })}>
+              Features
+            </Link>
+            <Link href="/pricing" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+              Pricing
+            </Link>
+          </span>
           <Link href="/find-workspace" className={buttonVariants({ variant: "ghost", size: "sm" })}>
             Sign in
           </Link>

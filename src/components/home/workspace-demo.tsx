@@ -141,10 +141,7 @@ export function WorkspaceDemo() {
       aria-label="Animated example of a client workspace: the client requests a task, the team moves tasks forward and accepts the request, a comment notification pops up and the week's numbers appear."
       className="relative select-none"
     >
-      {/* Soft glow behind the window. */}
-      <div aria-hidden className="absolute -inset-6 -z-10 rounded-[2rem] bg-gradient-to-br from-primary/25 via-marigold/15 to-transparent blur-2xl" />
-
-      <div aria-hidden className="overflow-hidden rounded-2xl border bg-background shadow-xl shadow-primary/10">
+      <div aria-hidden className="overflow-hidden rounded-xl border bg-background shadow-[0_1px_2px_rgba(15,45,92,0.06),0_24px_48px_-24px_rgba(15,45,92,0.25)]">
         {/* Window chrome */}
         <div className="flex items-center gap-2 border-b bg-muted/60 px-4 py-2.5">
           <span className="size-2.5 rounded-full bg-[#ff5f57]" />
