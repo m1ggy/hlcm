@@ -104,6 +104,24 @@ export function TaskDetailDialog({
   const [localBlockedReason, setLocalBlockedReason] = useState(blockedReason ?? "");
   const [localReviewerIds, setLocalReviewerIds] = useState(reviewerIds);
 
+  // The sheet stays mounted with its row, so the copies above were taken
+  // when the row first rendered (for a fresh row: "New Task", Not started).
+  // Reload them from the current task each time the sheet opens, or a later
+  // edit here would show, and used to save back, those stale values.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setLocalLabel(label);
+      setLocalDescription(description ?? "");
+      setLocalStatus(status);
+      setLocalAssignedUserIds(assignedUserIds);
+      setLocalDueDate(toDateInputValue(dueDate));
+      setLocalBlockedReason(blockedReason ?? "");
+      setLocalReviewerIds(reviewerIds);
+    }
+  }
+
   const [notes, setNotes] = useState<Note[]>([]);
   const [notesLoaded, setNotesLoaded] = useState(false);
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
@@ -165,13 +183,15 @@ export function TaskDetailDialog({
   }, [open, timeLoaded, taskId]);
 
   function save(overrides: Partial<{ label: string; description: string; status: string; assignedUserIds: string[]; dueDate: string; blockedReason: string }>) {
+    // Only the field being edited: updateTask leaves anything not sent
+    // alone, so a stale value elsewhere in the sheet can't overwrite the task.
     const formData = new FormData();
-    formData.set("label", overrides.label ?? localLabel);
-    formData.set("description", overrides.description ?? localDescription);
-    formData.set("status", overrides.status ?? localStatus);
-    for (const id of overrides.assignedUserIds ?? localAssignedUserIds) formData.append("assignedUserId", id);
-    formData.set("dueDate", overrides.dueDate ?? localDueDate);
-    formData.set("blockedReason", overrides.blockedReason ?? localBlockedReason);
+    if (overrides.label !== undefined) formData.set("label", overrides.label);
+    if (overrides.description !== undefined) formData.set("description", overrides.description);
+    if (overrides.status !== undefined) formData.set("status", overrides.status);
+    for (const id of overrides.assignedUserIds ?? []) formData.append("assignedUserId", id);
+    if (overrides.dueDate !== undefined) formData.set("dueDate", overrides.dueDate);
+    if (overrides.blockedReason !== undefined) formData.set("blockedReason", overrides.blockedReason);
     startTransition(async () => {
       try {
         await updateTask(taskId, formData);
@@ -235,7 +255,7 @@ export function TaskDetailDialog({
               <Input
                 value={localLabel}
                 onChange={(e) => setLocalLabel(e.target.value)}
-                onBlur={() => localLabel.trim() && save({ label: localLabel })}
+                onBlur={() => localLabel.trim() && localLabel !== label && save({ label: localLabel })}
                 className="h-9 flex-1 border-transparent px-0 text-lg font-semibold hover:border-input focus-visible:border-ring"
               />
             )}
@@ -259,7 +279,7 @@ export function TaskDetailDialog({
                 <textarea
                   value={localDescription}
                   onChange={(e) => setLocalDescription(e.target.value)}
-                  onBlur={() => save({ description: localDescription })}
+                  onBlur={() => localDescription !== (description ?? "") && save({ description: localDescription })}
                   rows={3}
                   placeholder="Add more detail..."
                   className="w-full rounded-lg border border-input bg-transparent p-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"

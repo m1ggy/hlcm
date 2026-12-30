@@ -286,11 +286,11 @@ function InlineRow({
 
   function save(overrides: Partial<{ label: string; status: string; assignedUserIds: string[]; dueDate: string; blockedReason: string }>) {
     const formData = new FormData();
-    formData.set("label", overrides.label ?? label);
-    formData.set("status", overrides.status ?? status);
-    for (const id of overrides.assignedUserIds ?? assignedUserIds) formData.append("assignedUserId", id);
-    formData.set("dueDate", overrides.dueDate ?? dueDate);
-    formData.set("blockedReason", overrides.blockedReason ?? blockedReason);
+    if (overrides.label !== undefined) formData.set("label", overrides.label);
+    if (overrides.status !== undefined) formData.set("status", overrides.status);
+    for (const id of overrides.assignedUserIds ?? []) formData.append("assignedUserId", id);
+    if (overrides.dueDate !== undefined) formData.set("dueDate", overrides.dueDate);
+    if (overrides.blockedReason !== undefined) formData.set("blockedReason", overrides.blockedReason);
     startTransition(async () => {
       try {
         await updateTask(task.id, formData);
